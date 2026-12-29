@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/pro
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { limits, portOf, readSecret, secretSource, validSecret } from './settings.mjs';
+import { limits, portOf, readSecret, secretSource, validSecret } from './settings.ts';
 
 const execute = promisify(execFile);
 async function systemctl(...args) {

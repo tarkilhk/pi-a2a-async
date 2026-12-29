@@ -1,6 +1,6 @@
 {
   "name": "pi-a2a-async",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "a2a-async: signed asynchronous tasks for normal Pi sessions, with a Pi Web panel",
   "type": "module",
@@ -14,7 +14,7 @@
   },
   "pi": {
     "extensions": [
-      "./a2a-async.mjs"
+      "./a2a-async.ts"
     ]
   },
   "exports": {
@@ -27,7 +27,7 @@
   },
   "files": [
     "src",
-    "a2a-async.mjs",
+    "a2a-async.ts",
     "web",
     "bin",
     "examples"

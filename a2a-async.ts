@@ -1,5 +1,7 @@
-import { control } from './src/control.mjs';
-import { secretChannel } from './src/secret-channel.mjs';
+// Keep the command and its local imports on Pi's TS loader. Native .mjs
+// imports survive a session reload and can leave new cards talking to old code.
+import { control } from './src/control.ts';
+import { secretChannel } from './src/secret-channel.ts';
 
 export default function a2aAsync(pi) {
   pi.registerCommand('a2a-async', {

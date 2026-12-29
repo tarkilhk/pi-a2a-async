@@ -37,6 +37,11 @@ An unpinned install can be updated with `pi update git:github.com/tarkilhk/pi-a2
 Pinned installations need an explicit new ref. This is a Git package, not
 an npm registry release.
 
+After updating, close any old panel, select **Reload session** in Pi Web →
+Settings → Plugins, then run **`/a2a-async`** again. Reloading a browser tab or
+clicking **Refresh** in an existing panel does not reload the extension.
+The receiver runs separately; update it while disabled.
+
 For a **standalone** installation:
 
 ```sh
@@ -155,7 +160,9 @@ The host must support those conventions. No project or remote override.
 
 `npm test` uses temporary state, local HTTP fixtures, a simulated model and
 real Pi RPC. No model subscription or live service required. To test a packed
-artifact set `TEST_PACKAGE` to the extracted package directory.
+artifact set `TEST_PACKAGE` to the extracted package directory. The reload
+test uses the global npm Pi SDK by default. To exercise another host, set
+`TEST_PI_SDK` to that SDK's absolute `dist/index.js` path.
 
 Licensor: tarkilhk. Apache License 2.0 with the Commons Clause License
 Condition v1.0. See [LICENSE](LICENSE).

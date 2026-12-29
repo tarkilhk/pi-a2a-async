@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes, createECDH, createCipheriv } from 'node:crypto';
 import { once } from 'node:events';
-import { secretChannel } from '../src/secret-channel.mjs';
+import { secretChannel } from '../src/secret-channel.ts';
 import { cardPath, receiver } from '../src/protocol.mjs';
 import { configure, workerOptions } from '../src/index.mjs';
-import { control } from '../src/control.mjs';
-import extension from '../a2a-async.mjs';
+import { control } from '../src/control.ts';
+import extension from '../a2a-async.ts';
 
 function setup(t, managed = false) {
   const home = mkdtempSync(join(tmpdir(), 'agent-'));

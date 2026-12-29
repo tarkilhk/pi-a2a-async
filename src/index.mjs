@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { card, cardPath, receiver } from './protocol.mjs';
 import { Queue, consumers } from './queue.mjs';
 import { runTask } from './worker.mjs';
-import { readSecret, readSettings } from './settings.mjs';
+import { readSecret, readSettings } from './settings.ts';
 
 export { runTask, workerOptions } from './worker.mjs';
 export { PiRpcSession } from './rpc.mjs';
