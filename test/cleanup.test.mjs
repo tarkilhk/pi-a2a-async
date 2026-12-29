@@ -4,7 +4,36 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { investigate, PiRpcSession } from '../src/index.mjs';
+
+test('inaccessible ownership metadata requires a confirmed exit on the same pidfd', () => {
+  const helper = fileURLToPath(new URL('../src/cleanup.py', import.meta.url));
+  execFileSync('python3', ['-I', '-B', '-c', `
+import os, runpy, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+check = runpy.run_path(sys.argv[1])['environment_of']
+with subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']) as task:
+    fd = os.pidfd_open(task.pid)
+    try:
+        with patch.object(Path, 'read_bytes', side_effect=PermissionError):
+            try:
+                check(Path('.'), fd)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError('live process was ignored')
+            task.terminate()
+            task.wait()
+            assert check(Path('.'), fd) == ()
+    finally:
+        os.close(fd)
+        if task.poll() is None:
+            task.kill()
+`, helper]);
+});
 
 test('budget expiry stops the RPC worker and its detached child before returning', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'rpc-stop-'));

@@ -7,10 +7,24 @@ reparenting; pidfds bind each signal to the inspected process, not a reused PID.
 import argparse
 import json
 import os
+import select
 from pathlib import Path
 import signal
 import time
 import uuid
+
+
+def environment_of(directory, fd):
+    try:
+        return (directory / 'environ').read_bytes().split(b'\0')
+    except PermissionError:
+        # A process can lose its readable /proc files during exit. Only
+        # its already-open pidfd can prove the original task is now gone.
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        if any(events & select.POLLIN for _, events in poll.poll(200)):
+            return ()
+        raise
 
 
 def owned(owner, born_after):
@@ -28,7 +42,7 @@ def owned(owner, born_after):
             # PID cannot redirect the later signal to another process.
             fd = os.pidfd_open(int(directory.name))
             try:
-                environment = (directory / 'environ').read_bytes().split(b'\0')
+                environment = environment_of(directory, fd)
                 state = (directory / 'stat').read_text().rsplit(')', 1)[1].split()[0]
                 if marker in environment and state != 'Z':
                     owned_fd = fd
