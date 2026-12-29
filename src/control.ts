@@ -11,9 +11,13 @@ async function systemctl(...args) {
   const { stdout } = await execute('/usr/bin/systemctl', ['--user', ...args], { timeout: 35000, maxBuffer: 4096 });
   return stdout;
 }
-async function hostSettings(home) {
-  try { return JSON.parse(await readFile(join(home, '.pi/agent/settings.json'), 'utf8')).a2aAsync; }
+export async function receiverService(agentDir) {
+  let host;
+  try { host = JSON.parse(await readFile(join(agentDir, 'settings.json'), 'utf8')).a2aAsync; }
   catch (err) { if (err.code !== 'ENOENT') throw err; }
+  const name = host?.service ?? 'pi-a2a-async';
+  if (typeof name !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(name)) throw Error('Invalid service name');
+  return { name, unit: name + '.service', managed: !!host };
 }
 async function atomic(file, value) {
   const content = typeof value === 'string' ? value : JSON.stringify(value);
@@ -53,13 +57,9 @@ async function readStatus(managed, unit, file, run) {
 // Only operator-owned global settings choose the service, never project settings,
 // card messages or remote text. Only status is returned, never stored secrets.
 export async function control(message, home = homedir(), run = systemctl, openSecret) {
-  const host = await hostSettings(home);
-  const name = host?.service ?? 'pi-a2a-async';
-  if (!/^[a-z][a-z0-9-]{0,62}$/.test(name) || typeof name !== 'string') throw Error();
-  const unit = name + '.service';
+  const { name, unit, managed } = await receiverService(join(home, '.pi/agent'));
   const dir = join(home, '.config', name);
   const file = key => join(dir, key);
-  const managed = !!host;
   const snapshot = () => readStatus(managed, unit, file, run);
   const status = await snapshot();
   const { port, configured, canEditSecret, installed, secretState } = status;

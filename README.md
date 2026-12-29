@@ -40,7 +40,10 @@ an npm registry release.
 After updating, close any old panel, select **Reload session** in Pi Web →
 Settings → Plugins, then run **`/a2a-async`** again. Reloading a browser tab or
 clicking **Refresh** in an existing panel does not reload the extension.
-The receiver runs separately; update it while disabled.
+When Pi updates the global Git plugin, its npm postinstall hook immediately
+restarts a running receiver. A stopped receiver stays stopped. Let investigations
+finish before updating because a restart interrupts them. If npm lifecycle
+scripts are disabled, use **Restart** in the panel.
 
 For a **standalone** installation:
 
