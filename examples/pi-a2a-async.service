@@ -1,0 +1,18 @@
+[Unit]
+Description=Asynchronous Pi investigations
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node %h/.pi/agent/git/github.com/tarkilhk/pi-a2a-async/bin/cli.mjs serve %h/.config/pi-a2a-async/config.json
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=25s
+SendSIGKILL=yes
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,38 @@
+{
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 8181
+  },
+  "origin": "http://127.0.0.1:8181",
+  "identity": {
+    "name": "Research Desk",
+    "description": "Answers questions using the supplied text.",
+    "version": "1.0.0",
+    "skills": [
+      {
+        "id": "review",
+        "name": "Review",
+        "description": "Review a passage or request clarification.",
+        "tags": [
+          "text"
+        ]
+      }
+    ]
+  },
+  "senders": [
+    {
+      "id": "editor",
+      "bearerFile": "~/.config/pi-a2a-async/editor.bearer",
+      "allowedCallbackUrls": [
+        "http://127.0.0.1:8182/a2a/notifications"
+      ]
+    }
+  ],
+  "directory": "~/.local/share/pi-a2a-async",
+  "budgetMs": 120000,
+  "workerLimit": 1,
+  "profile": {
+    "prompt": "Review the supplied passage. Ask for the passage if missing.",
+    "tools": []
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "pi-a2a-async",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Authenticated asynchronous A2A investigations with isolated Pi RPC sessions and durable push delivery",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "pi-package",
+    "a2a"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/worker.mjs"
+    ]
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./queue": "./src/queue.mjs",
+    "./protocol": "./src/protocol.mjs"
+  },
+  "bin": {
+    "pi-a2a-async": "./bin/cli.mjs"
+  },
+  "files": [
+    "src",
+    "extensions",
+    "bin",
+    "examples"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
