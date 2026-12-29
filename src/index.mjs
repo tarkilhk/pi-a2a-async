@@ -34,10 +34,10 @@ export function fatal() {
 }
 
 export function serve(config) {
-  const { directory, piBin, cwd, budgetMs } = config;
+  const { piBin, cwd, budgetMs } = config;
   const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => !v.includes(config.secret)));
   const queue = new Queue(config);
-  const runner = consumers(queue, job => runTask(job, { directory, piBin, cwd, budgetMs, env }), fatal);
+  const runner = consumers(queue, job => runTask(job, { piBin, cwd, budgetMs, env }), fatal);
   const server = receiver(config, request => {
     queue.accept(request);
     runner.wake();

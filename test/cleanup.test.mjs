@@ -54,7 +54,7 @@ test('budget expiry stops the RPC worker and its detached child before returning
         writeFileSync('child', String(child.pid));
       }
       const data = type === 'get_state' ? { sessionId: arg('--session-id'),
-        sessionFile: arg('--session-dir') + '/file', messageCount: 0 } :
+        sessionFile: 'fixture.jsonl', messageCount: 0 } :
         { disposition: 'started' };
       console.log(JSON.stringify({type:'response', id, success:true, data}));
     });

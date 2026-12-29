@@ -154,8 +154,21 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   assert.match(JSON.stringify(models[1].messages), /short passage about birds/);
   assert.match(JSON.stringify(models[2].messages), /Review the bird passage/);
   assert.doesNotMatch(JSON.stringify(models[3].messages), /Review the bird passage/);
-  const sessions = join(home, '.local/share/pi-a2a-async/sessions');
-  assert.equal(readdirSync(sessions).length, 3);
+  // Pi Web scans JSONL files one directory below the global sessions directory.
+  const sessions = join(agent, 'sessions');
+  const projects = readdirSync(sessions);
+  assert.equal(projects.length, 1);
+  const project = join(sessions, projects[0]);
+  const histories = readdirSync(project).filter(name => name.endsWith('.jsonl'))
+    .map(name => readFileSync(join(project, name), 'utf8'));
+  const [thread] = histories.filter(text => text.includes('Review the bird passage'));
+  assert.ok(thread);
+  assert.equal(JSON.parse(thread.split('\n')[0]).cwd, home);
+  assert.match(thread, /Birds\./);
+  assert.match(thread, /Students/);
+  assert.doesNotMatch(thread, /Separate request/);
+  assert.equal(histories.filter(text => text.includes('Students')).length, 1);
+  for (const value of [bearer, url]) assert.ok(!histories.join('').includes(value));
   rmSync(sessions, { recursive: true });
   const missing = await ask('Continue', first.id);
   assert.equal(missing.status.state, 'TASK_STATE_FAILED');

@@ -126,10 +126,17 @@ If Pi stopped before saving a session, send a new request without `follow_up_to`
 SQLite commits before the working ACK. Task ID equals context UUID. An
 identical retry can change the RPC ID and requeue the stored notification,
 never replace its binding or repeat inference. Interrupted work is failed,
-not blindly rerun. Queued work resumes. State is under
-`~/.local/share/pi-a2a-async/` (private `queue-v3.sqlite3` and `sessions/`).
-Delivery data expires after 24 hours; replay digests and Pi session files
-persist. Back up, restrict and retire that directory accordingly.
+not blindly rerun. Queued work resumes. The private queue is stored in
+`~/.local/share/pi-a2a-async/queue-v3.sqlite3`. Delivery data expires after
+24 hours. Replay digests persist.
+
+## Conversations in Pi Web
+
+Open the receiver's workspace in Pi Web to see new A2A conversations.
+Pi saves the request, tool calls and replies in its normal session history.
+Follow-ups continue the same conversation. A separate request starts a new one.
+Deleting a session removes the context needed for follow-ups. Sessions from
+before 0.7.0 remain in the receiver's private directory and are not imported.
 
 Workers receive task text only, not authorization, reply URLs or signatures.
 Pi runs in RPC mode with a separate session per root. No special system prompt,

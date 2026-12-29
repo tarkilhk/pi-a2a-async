@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { spawn, execFile } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -12,12 +11,11 @@ const processStartTicks = (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8').spl
 const processStartTicksAtLaunch = processStartTicks('self');
 
 export class PiRpcSession extends EventEmitter {
-  constructor({ piBin, cwd, sessionDir, env, requestTimeoutMs = 30_000, args }) {
+  constructor({ piBin, cwd, env, requestTimeoutMs = 30_000, args }) {
     super();
     this.piBin = piBin;
     this.args = args;
     this.cwd = cwd;
-    this.sessionDir = sessionDir;
     this.ownerId = randomUUID();
     this.ownerStartTicks = processStartTicksAtLaunch;
     this.env = { ...env, PI_A2A_OWNER: this.ownerId };
@@ -32,9 +30,8 @@ export class PiRpcSession extends EventEmitter {
 
   async start() {
     if (this.process) return;
-    await mkdir(this.sessionDir, { recursive: true, mode: 0o700 });
     if (this.stopped) throw new Error('Pi RPC start cancelled');
-    const child = spawn(this.piBin, ['--mode', 'rpc', '--session-dir', this.sessionDir, ...this.args], {
+    const child = spawn(this.piBin, ['--mode', 'rpc', ...this.args], {
       cwd: this.cwd,
       env: this.env,
       stdio: ['pipe', 'pipe', 'ignore'],

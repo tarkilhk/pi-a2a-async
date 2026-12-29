@@ -1,9 +1,9 @@
-import { dirname, join } from 'node:path';
 import { PiRpcSession } from './rpc.mjs';
 import { failure } from './protocol.mjs';
 
-export function workerOptions({ directory, cwd = process.cwd(), piBin = 'pi', env = process.env }, root) {
-  return { piBin, cwd, sessionDir: join(directory, 'sessions', root), args: ['--session-id', root], env };
+export function workerOptions({ cwd = process.cwd(), piBin = 'pi', env = process.env }, root) {
+  // Let the Pi launcher choose its workspace and normal Pi Web session directory.
+  return { piBin, cwd, args: ['--session-id', root], env };
 }
 
 export async function runTask(job, options) {
@@ -28,7 +28,7 @@ export async function runTask(job, options) {
   async function start() {
     const state = await rpc.start();
     if (job.parent && !state.messageCount) throw new Error('No session');
-    if (state.sessionId !== job.root || dirname(state.sessionFile) !== rpc.sessionDir
+    if (state.sessionId !== job.root || !state.sessionFile
         || (!job.parent && state.messageCount !== 0))
       throw new Error('Session mismatch');
     if (rpc.stopped) throw new Error('Cancelled');
