@@ -112,9 +112,9 @@ Card at `/.well-known/agent-card.json` advertises the same origin's `/a2a`.
 This is a narrow A2A 1.0 JSON-RPC profile, not a general-purpose A2A server.
 See the linked v3 specification for examples.
 
-The authenticated request supplies exactly one push URL, via
-`params.configuration.taskPushNotificationConfig.url`. HTTPS or loopback
-HTTP only, exact path `/a2a/notifications`, no userinfo, query, fragment or
+The authenticated caller supplies the complete callback URL in
+`params.configuration.taskPushNotificationConfig.url`. Pi posts to the supplied
+path unchanged. HTTPS or loopback HTTP only; no userinfo, query, fragment or
 redirects. No destination, auth or chat selectors in task data. Tasks are
 limited to 8192 UTF-8 bytes. A new request UUID with `follow_up_to` continues
 a finished parent's Pi session; writers on that session serialize.

@@ -11,7 +11,7 @@ import { Queue, consumers } from '../src/queue.mjs';
 import { cardPath, deliver, notification, receiver, replyURL, signature } from '../src/protocol.mjs';
 
 const secret = randomBytes(32).toString('base64url');
-const path = '/a2a/notifications';
+const path = '/Hooks//team%2fA/results/';
 const good = 'https://example.org' + path;
 const job = (parent = null) => ({ context: randomUUID(), task: 'Review', url: good, parent });
 const report = { outcome: 'completed', summary: 'Done', evidence: [] };
@@ -46,13 +46,16 @@ test('Hermes 0.7.0 contract example: exact LF bytes, no final newline', () => {
     'sha256=7dbb4945af77c0ce1693013eee6de789fe32093b682db54725583128f3da6cd9');
 });
 
-test('exact destination syntax, including empty separators and normalization traps', () => {
-  for (const base of ['https://example.org', 'http://127.0.0.1:123', 'http://[::1]', 'http://localhost'])
-    assert.ok(replyURL(base + path));
+test('caller chooses the callback path; reject unsafe or rewritten URLs', () => {
+  for (const base of ['https://example.org', 'http://127.0.0.1:123', 'http://[::1]', 'http://localhost']) {
+    for (const route of ['/', '/a2a/notifications', '/receive', path, '/nested/a%20b']) {
+      assert.equal(replyURL(base + route)?.pathname, route);
+    }
+  }
   for (const bad of ['http://example.org', 'ftp://example.org', 'https://x@host', 'https://@host', 'https://host:0',
     'https://host/..', 'https://host/%2e', 'http://127.1', 'http://127.0.0.1.example.org', 'https://host\\other'])
     assert.equal(replyURL(bad + path), null);
-  for (const bad of [good+'?', good+'#', good+'/', good+'?x=1', good.toUpperCase(), good+'\n', ' '+good, {}, null])
+  for (const bad of [good+'?', good+'#', good+'?x=1', good+'path with space', good+'\n', ' '+good, {}, null])
     assert.equal(replyURL(bad), null);
 });
 
@@ -90,6 +93,7 @@ test('one bearer, closed schemas, no old credentials, immediate durable ACK and 
     assert.equal(q.lookup(contextId).state,'queued');
   }
   assert.ok((await send(input,{url:'https://other.example'+path})).error);
+  assert.ok((await send(input,{url:good+'other'})).error);
   assert.ok((await send({task:'other'})).error);
   assert.ok((await send({...input,follow_up_to:randomUUID()})).error);
   q.db.close();
@@ -141,6 +145,7 @@ test('exact POST bytes across lost receipt and restart; identical retry after co
     const raw=[];
     for await(const part of req) raw.push(part);
     const data=Buffer.concat(raw);
+    assert.equal(req.url, path);
     assert.equal(req.headers['x-a2a-signature'],signature(secret,data));
     assert.equal(req.headers.authorization,undefined);
     bodies.push(data);

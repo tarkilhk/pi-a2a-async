@@ -35,12 +35,13 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   const bearer = token();
   const models = [];
   const posts = [];
+  const callback = '/v2/Result%2FInbox/';
   const fake = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const raw = Buffer.concat(chunks);
     const body = JSON.parse(raw);
-    if (req.url === '/a2a/notifications') {
+    if (req.url === callback) {
       assert.equal(req.headers.authorization, undefined);
       assert.equal(req.headers['content-type'], 'application/a2a+json');
       assert.equal(req.headers['x-a2a-signature'], 'sha256=' + createHmac('sha256', bearer).update(raw).digest('hex'));
@@ -71,7 +72,7 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   const port = await listen(holder);
   await new Promise(resolve => holder.close(resolve));
   const origin = 'http://127.0.0.1:' + port;
-  const url = endpoint + '/a2a/notifications';
+  const url = endpoint + callback;
   mkdirSync(join(agent, 'extensions'), { recursive: true });
   writeFileSync(join(home, 'AGENTS.md'), 'Fixture workspace instructions.');
   writeFileSync(join(agent, 'extensions/approval.ts'), `

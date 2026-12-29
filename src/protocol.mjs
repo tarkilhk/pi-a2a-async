@@ -24,14 +24,14 @@ export class RpcError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-// Check the raw authority and path before URL normalization (including empty
-// queries, encoded hosts, userinfo and dot segments). Never resolve HTTP names.
+// The caller owns the path. Reject URLs that parsing would silently rewrite.
 export function replyURL(value) {
   if (typeof value !== 'string' || value.length > 2048) return null;
-  const match = /^(https?):\/\/(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?\/a2a\/notifications$/i.exec(value);
-  if (!match || !value.endsWith('/a2a/notifications') || (match[3] && Number(match[3]) === 0)) return null;
+  const match = /^(https?):\/\/(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?(\/[^?#]*)?$/i.exec(value);
+  if (!match || (match[3] && Number(match[3]) === 0)) return null;
   const url = URL.parse(value);
-  if (!url || url.hostname !== match[2].toLowerCase() || url.hostname.startsWith('.') || url.hostname.includes('..')) return null;
+  if (!url || url.pathname !== (match[4] ?? '/') || url.hostname !== match[2].toLowerCase()
+      || url.hostname.startsWith('.') || url.hostname.includes('..')) return null;
   if (url.protocol === 'http:') {
     if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
     if (!/^127(?:\.\d+){3}$/.test(url.hostname) && url.hostname !== '[::1]') return null;
