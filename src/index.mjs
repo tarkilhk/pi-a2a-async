@@ -33,15 +33,15 @@ export function fatal() {
   process.exit(1);
 }
 
-export function serve(config, redact = text => text) {
+export function serve(config) {
   const { directory, piBin, cwd, budgetMs } = config;
   const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => !v.includes(config.secret)));
-  const queue = new Queue(config, redact);
+  const queue = new Queue(config);
   const runner = consumers(queue, job => runTask(job, { directory, piBin, cwd, budgetMs, env }), fatal);
   const server = receiver(config, request => {
     queue.accept(request);
     runner.wake();
-  }, redact);
+  });
   server.on('error', fatal);
   server.listen(config.port, '127.0.0.1', runner.wake);
   return server;

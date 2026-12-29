@@ -1,14 +1,14 @@
 # a2a-async for Pi
 
 One receiver, one shared secret, your normal Pi agent. Send a task from
-[Hermes A2A Async 0.7.0](https://github.com/tarkilhk/hermes-a2a-async/blob/2f3f70c487b65068a09b100db12d2a241581ed97/PROTOCOL.md)
+[Hermes A2A Async 0.8.0](https://github.com/tarkilhk/hermes-a2a-async/blob/v0.8.0/PROTOCOL.md)
 and get the answer back in the originating chat. Use **`/a2a-async`** in Pi Web
 to configure the receiver. Installing the extension alone never starts it.
 
-**Breaking change: contract v3 only.** Drain previous work and stop the old
-receiver before upgrading both ends. This release uses a new database and
-does not migrate or replay old work. Start new conversations. Keep previous
-state private until you can securely retire it.
+**Upgrading to 0.5.0** — Drain work and disable the receiver before updating.
+The panel's `bearer.local` is now the only secret file. The receiver ignores
+`bearer`. Set a shared secret in Pi Web before enabling if needed.
+The v3 queue and Pi sessions stay in place.
 
 ## Before enabling
 
@@ -71,6 +71,7 @@ sending credentials; it is not an authenticated or end-to-end check.
 - `config.json` is just `{"port":8181}`. Listen and advertise on IPv4 loopback.
 - Optional `runtime.json` beside it stores panel limits, e.g.
   `{"workers":1,"timeout":600}`.
+
 ### Shared secret
 
 1. Drain work and disable the receiver. Open Pi Web over HTTPS or localhost.
@@ -85,12 +86,9 @@ sending credentials; it is not an authenticated or end-to-end check.
 The card encrypts new input before sending it to the extension. Only use a
 trusted Pi Web session and trusted extensions. The service reads the local
 file `bearer.local` next to `config.json` (atomic replacement, mode 0600).
-Without that file it uses `bearer`, which can be supplied by the host or
-provisioned manually. Both formats require an owner-only regular file, one
-printable ASCII value of 16–512 characters without spaces, optional final
-newline. Only one value is accepted. A damaged override blocks startup.
-Removing it or downgrading to an older version can reactivate the host
-secret; check both peers before restarting.
+Use 16–512 ASCII letters, digits or `._~+/-` with optional trailing `=` signs
+included in the length. Generate uses 32 random bytes encoded as base64url.
+A missing or invalid secret blocks startup.
 
 Terminal alternatives (use the same variables as above):
 
@@ -114,10 +112,13 @@ See the linked v3 specification for examples.
 
 The authenticated caller supplies the complete callback URL in
 `params.configuration.taskPushNotificationConfig.url`. Pi posts to the supplied
-path unchanged. HTTPS or loopback HTTP only; no userinfo, query, fragment or
-redirects. No destination, auth or chat selectors in task data. Tasks are
-limited to 8192 UTF-8 bytes. A new request UUID with `follow_up_to` continues
-a finished parent's Pi session; writers on that session serialize.
+path unchanged. Both HTTP and HTTPS are allowed for any host. HTTP exposes
+the reply in transit. Prefer HTTPS outside a trusted tunnel. URLs cannot
+contain userinfo, a query or a fragment. Pi never follows redirects.
+Task data excludes destination, auth and chat selectors. Tasks are limited
+to 8192 UTF-8 bytes. A new request UUID with `follow_up_to` continues
+a finished parent's saved Pi session. Writers on that session serialize.
+If Pi stopped before saving a session, send a new request without `follow_up_to`.
 
 SQLite commits before the working ACK. Task ID equals context UUID. An
 identical retry can change the RPC ID and requeue the stored notification,
@@ -131,13 +132,14 @@ Workers receive task text only, not authorization, reply URLs or signatures.
 Pi runs in RPC mode with a separate session per root. No special system prompt,
 tool restrictions or trust flags. Normal approval mechanisms remain in force.
 Blocking Pi dialogs end this request as input-required without answering
-the dialog. A follow-up is not an approval. Protect the account: tools running
-as the same OS user can access that user's files. The transport is not a
-security boundary against a malicious peer or local extension.
+the dialog. Pi includes the prompt when safe. The dialog is closed, so send
+a new request with instructions. A follow-up cannot grant approval.
+Tools running as the same OS user can access that user's files. The transport
+is not a security boundary against a malicious peer or local extension.
 
-Plain answers become `summary` with `evidence: []`. Explicit structured
-completed, failed and needs_input reports are also supported. Unsafe or
-oversized reports fail closed. Compact reports are limited to 8192 bytes;
+Pi's text becomes `summary` verbatim with `evidence: []`, including JSON.
+RPC events determine failures and input requests. Unsafe or oversized
+reports fail closed. Compact reports are limited to 8192 bytes;
 notifications to 16384. Push uses `application/a2a+json`, never an Authorization
 header. `X-A2A-Signature` is `sha256=` plus the lowercase HMAC-SHA256 of
 the **exact POST bytes** with the UTF-8 secret. Do not base64-decode it.
@@ -148,7 +150,7 @@ delivery and log only a sanitized reason.
 ## Host integration
 
 Hosts can import `configure(configPath, { name, directory, piBin, cwd })`,
-`serve(config, redact?)` and `health(config)` in a dedicated process. A local
+`serve(config)` and `health(config)` in a dedicated process. A local
 launcher can choose the usual Pi workspace and environment. To point the
 panel at that host, set `"a2aAsync":{"service":"example-agent"}` in the
 account's global `~/.pi/agent/settings.json`. This selects

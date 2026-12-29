@@ -15,24 +15,18 @@ export function limits(value = {}) {
   return { workers, timeout };
 }
 
-export function readSettings(path) {
-  const port = portOf(JSON.parse(readFileSync(path, 'utf8')));
+export function readSettings(path, optional = false) {
+  const port = optional && !existsSync(path) ? null : portOf(JSON.parse(readFileSync(path, 'utf8')));
   const file = join(dirname(path), 'runtime.json');
   return { port, ...limits(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}) };
 }
 
 export function validSecret(value) {
-  return typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
-}
-
-// Only absence permits fallback. A damaged override must not reactivate the old secret.
-export function secretSource(path) {
-  const local = join(dirname(path), 'bearer.local');
-  return lstatSync(local, { throwIfNoEntry: false }) ? 'bearer.local' : 'bearer';
+  return typeof value === 'string' && value.length >= 16 && value.length <= 512 && /^[a-zA-Z0-9._~+/-]+=*$/.test(value);
 }
 
 export function readSecret(path) {
-  const file = join(dirname(path), secretSource(path));
+  const file = join(dirname(path), 'bearer.local');
   const stat = lstatSync(file);
   if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 1024)
     throw new Error('Expected an owner-only bearer file');

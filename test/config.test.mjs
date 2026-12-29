@@ -20,7 +20,7 @@ function setup(t, managed = false) {
   mkdirSync(join(home,'.pi/agent'), {recursive:true});
   if (managed) writeFileSync(join(home,'.pi/agent/settings.json'), JSON.stringify({a2aAsync:{service}}));
   const secret = randomBytes(32).toString('base64url');
-  writeFileSync(join(dir,'bearer'), secret,{mode:0o600});
+  writeFileSync(join(dir,'bearer.local'), secret,{mode:0o600});
   const path = join(dir,'config.json');
   writeFileSync(path,'{"port":8181}');
   return {dir,path,secret,home};
@@ -40,7 +40,7 @@ test('port only; no remote profile, workspace or permissions override', t => {
     writeFileSync(path,JSON.stringify(invalid));assert.throws(()=>configure(path));
   }
   writeFileSync(path,'{"port":8181}');
-  chmodSync(join(dir,'bearer'),0o644);
+  chmodSync(join(dir,'bearer.local'),0o644);
   assert.throws(()=>configure(path));
 });
 
@@ -94,28 +94,26 @@ const stopped = async action => {
   return 'LoadState=loaded\nActiveState=inactive';
 };
 
-test('local secret takes precedence; original remains intact and only the new value authenticates', async t => {
+test('panel replaces the sole shared secret and only the new value authenticates', async t => {
   const { home, dir, path, secret } = setup(t, true);
   const next = randomBytes(256).toString('hex');
   const { recipient, open } = await secretChannel();
   const envelope = encrypt(next, recipient);
   const message = { action: 'saveSecret', confirm: true, envelope };
   const before = await control({ action:'refresh' }, home, stopped);
-  assert.equal(before.secretState, 'host');
+  assert.equal(before.secretState, 'saved');
   const view = await control(message, home, stopped, open);
-  assert.equal(view.secretState, 'local');
-  assert.equal(view.hasSecret, true);
+  assert.equal(view.secretState, 'saved');
   assert.equal(statSync(join(dir, 'bearer.local')).mode & 0o777, 0o600);
-  assert.ok(readFileSync(join(dir, 'bearer'), 'utf8') === secret);
+  assert.ok(readFileSync(join(dir, 'bearer.local'), 'utf8') === next + '\n');
   assert.equal(readFileSync(path, 'utf8'), '{"port":8181}');
   assert.ok(!existsSync(join(dir, 'enabled')));
   assert.ok(!existsSync(join(dir, 'runtime.json')));
   const refreshed = await control({ action: 'refresh' }, home, stopped);
-  assert.equal(refreshed.secretState, 'local');
+  assert.equal(refreshed.secretState, 'saved');
   for (const s of [secret, next]) assert.ok(!JSON.stringify([before, view, refreshed, message]).includes(s));
   await assert.rejects(control(message, home, stopped, open));
   await assert.rejects(control(message, home, stopped, (await secretChannel()).open));
-  writeFileSync(join(dir,'bearer'), randomBytes(32).toString('hex'));
   const cfg = configure(path);
   assert.ok(cfg.secret === next);
   const server = receiver(cfg, assert.fail);
@@ -130,7 +128,7 @@ test('local secret takes precedence; original remains intact and only the new va
   }
 });
 
-test('failed rotation preserves the active secret; corrupt overrides never fall back', async t => {
+test('failed rotation preserves the active secret and no other file is used', async t => {
   const { home, dir, path } = setup(t, true);
   const file = join(dir, 'bearer.local');
   const initial = randomBytes(24).toString('hex');
@@ -140,9 +138,9 @@ test('failed rotation preserves the active secret; corrupt overrides never fall 
     const envelope = encrypt(value, recipient);
     return control({action:'saveSecret', confirm, envelope}, home, run, open);
   };
-  for (const invalid of ['short', 'long enough with spaces', 'a'.repeat(513), 'b'.repeat(16)+'\n', 'ä'.repeat(20)])
+  for (const invalid of ['short', 'x'.repeat(15), 'a=b'.repeat(6), 'x'.repeat(16)+'!', 'long enough with spaces', 'a'.repeat(513), 'b'.repeat(16)+'\n', 'ä'.repeat(20)])
     await assert.rejects(attempt(invalid));
-  const next = randomBytes(24).toString('hex');
+  const next = '12345678._~+/-==';
   await assert.rejects(attempt(next, stopped, false));
   for (const state of ['active','activating','deactivating','failed','unknown'])
     await assert.rejects(attempt(next, async () => 'LoadState=loaded\nActiveState=' + state));
@@ -160,20 +158,23 @@ test('failed rotation preserves the active secret; corrupt overrides never fall 
   assert.throws(() => configure(path));
   assert.equal((await control({action:'refresh'},home,stopped)).secretState,'invalid');
   rmSync(file);
+  writeFileSync(join(dir,'bearer'), initial, {mode:0o600});
+  assert.throws(() => configure(path));
+  assert.equal((await control({action:'refresh'},home,stopped)).secretState,'missing');
   symlinkSync(join(dir,'bearer'), file);
   assert.throws(() => configure(path));
 });
 
 test('standalone setup works without a host file; tampered input and plaintext are rejected', async t => {
   const { home, dir, path, secret } = setup(t);
-  rmSync(join(dir, 'bearer'));
+  rmSync(join(dir, 'bearer.local'));
   const { recipient, open } = await secretChannel();
   const bytes = Buffer.from(encrypt(secret, recipient), 'base64');
   bytes[bytes.length-1] ^= 1;
   const save = { action: 'saveSecret', confirm:true };
   await assert.rejects(control({...save, envelope:bytes.toString('base64')}, home, stopped, open));
   await assert.rejects(control({...save, secret}, home, stopped, (await secretChannel()).open));
-  assert.equal((await control({action:'refresh'},home,stopped)).hasSecret,false);
+  assert.equal((await control({action:'refresh'},home,stopped)).secretState,'missing');
   const channel = await secretChannel();
   const envelope = encrypt(secret, channel.recipient);
   await control({...save, envelope}, home, stopped, channel.open);

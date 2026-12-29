@@ -54,7 +54,7 @@ export default function panel(card) {
             <div class="row">
               <button id="reveal">Show</button><button id="generate">Generate</button>
             </div>
-            <p id="format"><small>Enter 16–512 letters, numbers or symbols (ASCII, no spaces). Saving changes only this receiver.</small></p>
+            <p id="format"><small>Use 16–512 ASCII letters, digits or . _ ~ + / - with optional trailing = signs. Saving changes only this receiver.</small></p>
             <div class="row">
               <button id="discard">Cancel</button>
               <button id="save-secret" class="primary">Save secret</button>
@@ -122,8 +122,8 @@ export default function panel(card) {
   };
   $('generate').onclick = () => {
     generated = true;
-    secret.value = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-      n => n.toString(16).padStart(2, '0')).join('');
+    secret.value = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+      .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
     secret.type = 'password';
     $('reveal').textContent = 'Show';
     $('secret-note').textContent = 'Select Show and copy this value for the caller before saving. You cannot view it later.';
@@ -153,8 +153,8 @@ export default function panel(card) {
   }
   $('save-secret').onclick = async () => {
     if (sent || sealing || !current.waiting || !current.props.canEditSecret) return;
-    if (!/^[!-~]{16,512}$/.test(secret.value)) {
-      $('secret-note').textContent = 'Use 16–512 printable ASCII characters without spaces.';
+    if (secret.value.length < 16 || secret.value.length > 512 || !/^[a-zA-Z0-9._~+/-]+=*$/.test(secret.value)) {
+      $('secret-note').textContent = 'Check the length and allowed characters above.';
       secret.focus();
       return;
     }
@@ -199,8 +199,9 @@ export default function panel(card) {
     $('save').disabled = busy || (!dirty && p.configured);
     $('refresh').disabled = busy;
     $('probe').disabled = busy || !active || dirty;
-    $('restart').disabled = busy || dirty || !p.hasSecret;
-    $('toggle').disabled = busy || !p.installed || (!active && !p.optedIn && (dirty || !p.configured || !p.hasSecret));
+    const ready = !dirty && p.configured && p.secretState === 'saved';
+    $('restart').disabled = busy || !ready;
+    $('toggle').disabled = busy || !p.installed || (p.toggle === 'enable' && !ready);
     $('apply').disabled = busy;
   }
   function confirm(action) {
@@ -214,7 +215,7 @@ export default function panel(card) {
     $('cancel').focus();
   }
   $('restart').onclick = () => confirm('restart');
-  $('toggle').onclick = () => confirm(current.props.state === 'active' || current.props.optedIn ? 'disable' : 'enable');
+  $('toggle').onclick = () => confirm(current.props.toggle);
   $('cancel').onclick = () => { $('confirm').hidden = true; pending = null; $('toggle').focus(); };
   $('apply').onclick = () => { if (pending) send(pending, { confirm: true }); };
   $('refresh').onclick = () => send('refresh');
@@ -263,16 +264,16 @@ export default function panel(card) {
     $('endpoint').textContent = 'http://127.0.0.1:' + p.port + '/a2a';
     if (!dirty) for (const id of inputs) $(id).value = p[id];
     $('managed').hidden = !p.managed;
-    $('change').textContent = p.hasSecret ? 'Change' : 'Set secret';
-    const source = { local: 'Saved locally.', host: 'Using the host’s secret.',
+    $('change').textContent = p.secretState === 'saved' ? 'Change' : 'Set secret';
+    const source = { saved: 'Shared secret saved.',
       invalid: 'The saved secret is invalid.', missing: 'No secret set.' };
     $('source').textContent = source[p.secretState] + ' ' + (!secure
       ? 'Open Pi Web over HTTPS or localhost to edit.'
-      : !p.canEditSecret ? (active || p.optedIn ? 'Disable the receiver to make changes.' : 'Check the service status to edit.')
+      : !p.canEditSecret ? (p.toggle === 'disable' ? 'Disable the receiver to make changes.' : 'Check the service status to edit.')
       : 'Use the same secret as the caller.');
     if (savingSecret && !busy) $('change').focus();
     $('hint').textContent = !p.installed ? 'Check the systemd user unit.' : active && !p.managed ? 'Stop the service to change its port.' : '';
-    $('toggle').textContent = active || p.optedIn ? 'Disable' : 'Enable';
+    $('toggle').textContent = p.toggle === 'disable' ? 'Disable' : 'Enable';
     $('restart').hidden = !active;
   }
   update(card);

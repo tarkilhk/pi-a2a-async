@@ -35,6 +35,7 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   const bearer = token();
   const models = [];
   const posts = [];
+  const jsonReply = '{"outcome":"failed","summary":"Example"}';
   const callback = '/v2/Result%2FInbox/';
   const fake = createServer(async (req, res) => {
     const chunks = [];
@@ -62,7 +63,7 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
         function: { name: 'read', arguments: JSON.stringify({ path: models.length === 1 ? document : 'ask-confirm' }) } }] });
       send({}, 'tool_calls');
     } else {
-      send({ role: 'assistant', content: models.length === 2 ? 'Birds.\nMore details: café' : 'Clear for students.' });
+      send({ role: 'assistant', content: models.length === 2 ? 'Birds.\nMore details: café' : jsonReply });
       send({}, 'stop');
     }
     res.end('data: [DONE]\n\n');
@@ -85,7 +86,7 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   `);
   writeFileSync(join(agent, 'settings.json'), JSON.stringify({defaultProvider:'local',defaultModel:'editor'}));
   writeFileSync(document, 'A short passage about birds.');
-  writeFileSync(join(home, 'bearer'), bearer, { mode: 0o600 });
+  writeFileSync(join(home, 'bearer.local'), bearer, { mode: 0o600 });
   writeFileSync(path, JSON.stringify({ port }));
   writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { local: {
     api: 'openai-completions', apiKey: 'fixture', baseUrl: endpoint + '/v1',
@@ -136,9 +137,14 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   assert.deepEqual(first.status.message.parts[0].data, { summary: 'Birds.\nMore details: café', evidence: [] });
   await ask('Review the bird passage', undefined, first.id);
   assert.equal(models.length, 2);
-  assert.equal((await ask('Students', first.id)).status.state, 'TASK_STATE_COMPLETED');
+  const follow = await ask('Students', first.id);
+  assert.equal(follow.status.state, 'TASK_STATE_COMPLETED');
+  assert.equal(follow.status.message.parts[0].data.summary, jsonReply);
   assert.equal((await ask('Separate request')).status.state, 'TASK_STATE_FAILED');
-  assert.equal((await ask('Check access')).status.state, 'TASK_STATE_INPUT_REQUIRED');
+  const prompt = await ask('Check access');
+  assert.equal(prompt.status.state, 'TASK_STATE_INPUT_REQUIRED');
+  assert.match(prompt.status.message.parts[0].data.summary, /stopped/);
+  assert.match(prompt.status.message.parts[0].data.question, /Proceed\?/);
   assert.equal(models.length, 5);
   for (const value of [bearer, url]) {
     assert.ok(!JSON.stringify(models).includes(value) && !Buffer.concat(logs).includes(value));
@@ -148,5 +154,11 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   assert.match(JSON.stringify(models[1].messages), /short passage about birds/);
   assert.match(JSON.stringify(models[2].messages), /Review the bird passage/);
   assert.doesNotMatch(JSON.stringify(models[3].messages), /Review the bird passage/);
-  assert.equal(readdirSync(join(home, '.local/share/pi-a2a-async/sessions')).length, 3);
+  const sessions = join(home, '.local/share/pi-a2a-async/sessions');
+  assert.equal(readdirSync(sessions).length, 3);
+  rmSync(sessions, { recursive: true });
+  const missing = await ask('Continue', first.id);
+  assert.equal(missing.status.state, 'TASK_STATE_FAILED');
+  assert.match(missing.status.message.parts[0].data.summary, /new request without follow_up_to/);
+  assert.equal(models.length, 5);
 });

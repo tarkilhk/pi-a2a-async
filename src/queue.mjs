@@ -9,8 +9,7 @@ const lifetime = 86_400_000;
 // One durable transition per statement. Only the service holding the exclusive
 // lock may recover work or start a writer. No transaction spans network I/O.
 export class Queue {
-  constructor({ directory, secret, workerLimit = 1 }, redact) {
-    this.redact = redact;
+  constructor({ directory, secret, workerLimit = 1 }) {
     this.secret = secret;
     this.limit = workerLimit;
     mkdirSync(directory, { mode: 0o700, recursive: true });
@@ -98,7 +97,7 @@ export class Queue {
   finish({ context }, result) {
     this.expire();
     const { url } = this.db.prepare('SELECT url FROM jobs WHERE context=?').get(context);
-    const body = url && notification(context, result, [this.secret, url], this.redact);
+    const body = url && notification(context, result, [this.secret, url]);
     this.db.prepare(`UPDATE jobs SET state='finished',body=?,due=?,task=NULL
       WHERE context=? AND state='running'`).run(body, body ? 0 : null, context);
   }

@@ -1,7 +1,18 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, request as http } from 'node:http';
 import { request as https } from 'node:https';
-const sensitive = text => /\b(?:Bearer|Basic)\s+\S+|(?:password|token|secret|api[_-]?key)\s*[:=]|https?:\/\/[^/\s]+:[^/\s]+@/i.test(text);
+
+function sensitive(text) {
+  if (/(?:\b|_)(?:authorization|password|passwd|token|secret|api[_-]?key)["']?\s*[:=][ \t]*\S/i.test(text)
+      || /https?:\/\/[^/\s]+:[^/\s]+@|-----BEGIN |\b(?:gh[pousr]_|sk-)[\w-]{16,}/i.test(text)) return true;
+  // Bare auth schemes also occur in prose. Look for a token or encoded user:password.
+  for (const [, scheme, value] of text.matchAll(/\b(Bearer|Basic)\s+([a-z0-9._~+/-]+=*)/gi)) {
+    if (scheme.toLowerCase() === 'bearer') {
+      if (value.length >= 16 || /[^a-z]/i.test(value.replace(/\.$/, ''))) return true;
+    } else if (/[A-Z0-9+/=]/.test(value) && Buffer.from(value, 'base64').includes(':')) return true;
+  }
+  return false;
+}
 
 export const cardPath = '/.well-known/agent-card.json';
 const uuid = v => typeof v === 'string'
@@ -32,10 +43,6 @@ export function replyURL(value) {
   const url = URL.parse(value);
   if (!url || url.pathname !== (match[4] ?? '/') || url.hostname !== match[2].toLowerCase()
       || url.hostname.startsWith('.') || url.hostname.includes('..')) return null;
-  if (url.protocol === 'http:') {
-    if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
-    if (!/^127(?:\.\d+){3}$/.test(url.hostname) && url.hostname !== '[::1]') return null;
-  }
   return url;
 }
 
@@ -78,7 +85,7 @@ async function json(stream, limit) {
   catch { throw new RpcError(-32700, 'Invalid JSON'); }
 }
 
-export function receiver(config, accept, redact = text => text) {
+export function receiver(config, accept) {
   const expected = Buffer.from('Bearer ' + config.secret);
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     const send = (code, data) => {
@@ -104,7 +111,6 @@ export function receiver(config, accept, redact = text => text) {
         nonblank(value) && String(rpc.id).includes(value))) throw new RpcError(-32600, 'Invalid request');
       id = rpc.id;
       const request = parseRequest(rpc, config.secret);
-      if (redact(request.task) !== request.task) throw new RpcError(-32602, 'Invalid input');
       accept({ ...request, received });
       send(200, { jsonrpc: '2.0', id, result: { task: {
         id: request.context, contextId: request.context, status: { state: 'TASK_STATE_WORKING' },
@@ -127,7 +133,7 @@ const states = {
   needs_input: 'TASK_STATE_INPUT_REQUIRED',
 };
 
-export function notification(context, value, secrets, redact = text => text) {
+export function notification(context, value, secrets) {
   const messageId = randomUUID();
   function encode({ outcome, ...data }) {
     return JSON.stringify({ task: { id: context, contextId: context, status: {
@@ -136,15 +142,16 @@ export function notification(context, value, secrets, redact = text => text) {
   }
   const question = value?.outcome === 'needs_input';
   const clean = str => nonblank(str)
-    && !/-----BEGIN |\b(?:gh[pousr]_|sk-)[\w-]{16,}/i.test(str)
-    && !sensitive(str) && redact(str) === str && !secrets.some(secret => secret && str.includes(secret));
+    && !sensitive(str) && !secrets.some(secret => secret && str.includes(secret));
+  const fits = report => Buffer.byteLength(JSON.stringify({ context_id: context, ...report })) <= 8192;
+  if (question && (!clean(value.question) || !fits(value)))
+    value = { ...value, question: 'What instructions should Pi use in a new request?' };
   if (only(value, 'outcome', 'summary', 'evidence', ...(question ? ['question'] : []))
       && typeof value.outcome === 'string' && Object.hasOwn(states, value.outcome)
-      && clean(value.summary) && (!question || clean(value.question))
+      && clean(value.summary)
       && Array.isArray(value.evidence) && value.evidence.every(clean)) {
-    const normalized = JSON.stringify({ context_id: context, ...value });
     const body = encode(value);
-    if (Buffer.byteLength(normalized) <= 8192 && Buffer.byteLength(body) <= 16384) return body;
+    if (fits(value) && Buffer.byteLength(body) <= 16384) return body;
   }
   return encode(failure('Pi returned an unsafe, invalid or oversized answer.'));
 }

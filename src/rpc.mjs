@@ -115,10 +115,8 @@ export class PiRpcSession extends EventEmitter {
     return response;
   }
 
-  async prompt(message, streamingBehavior) {
-    const fields = { message };
-    if (streamingBehavior) fields.streamingBehavior = streamingBehavior;
-    return this.command('prompt', fields);
+  prompt(message) {
+    return this.command('prompt', { message });
   }
 
   #onStdout(chunk) {

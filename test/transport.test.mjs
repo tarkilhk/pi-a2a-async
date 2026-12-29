@@ -27,7 +27,7 @@ async function listen(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-test('Hermes 0.7.0 contract example: exact LF bytes, no final newline', () => {
+test('Hermes v3 contract example: exact LF bytes, no final newline', () => {
   const body = `{
   "task": {
     "id": "1ad57bb8-70d9-422c-bd76-a98c32e92aac",
@@ -47,13 +47,13 @@ test('Hermes 0.7.0 contract example: exact LF bytes, no final newline', () => {
 });
 
 test('caller chooses the callback path; reject unsafe or rewritten URLs', () => {
-  for (const base of ['https://example.org', 'http://127.0.0.1:123', 'http://[::1]', 'http://localhost']) {
+  for (const base of ['https://example.org', 'http://example.org', 'http://127.0.0.1:123', 'http://[::1]', 'http://localhost']) {
     for (const route of ['/', '/a2a/notifications', '/receive', path, '/nested/a%20b']) {
-      assert.equal(replyURL(base + route)?.pathname, route);
+      assert.equal(replyURL(base + route)?.href, base + route);
     }
   }
-  for (const bad of ['http://example.org', 'ftp://example.org', 'https://x@host', 'https://@host', 'https://host:0',
-    'https://host/..', 'https://host/%2e', 'http://127.1', 'http://127.0.0.1.example.org', 'https://host\\other'])
+  for (const bad of ['ftp://example.org', 'https://x@host', 'https://@host', 'https://host:0',
+    'https://host/..', 'https://host/%2e', 'http://127.1', 'https://host\\other'])
     assert.equal(replyURL(bad + path), null);
   for (const bad of [good+'?', good+'#', good+'?x=1', good+'path with space', good+'\n', ' '+good, {}, null])
     assert.equal(replyURL(bad), null);
@@ -79,16 +79,18 @@ test('one bearer, closed schemas, no old credentials, immediate durable ACK and 
     assert.ok(!JSON.stringify(data).includes(secret));
     return data;
   };
-  const input = {task:'Hello'};
-  for (const bad of [{task:' '},{task:secret},{task:good},{...input,url:good},{...input,chat:'other'},
+  const input = {task:'Run basic checks'};
+  const callback = {url:'http://example.org' + path};
+  for (const bad of [{task:' '},{task:'Basic dXNlcjpwYXNz'},{task:'Authorization: Basic abc'},{task:'password=example'},
+    {task:'passwd: example'},{task:'Authorization: abc'},{task:secret},{task:good},{...input,url:good},{...input,chat:'other'},
     {task:'é'.repeat(4097)}, {...input,follow_up_to:contextId}]) assert.ok((await send(bad)).error);
   assert.ok((await send(input,{url:good, authentication:{scheme:'Bearer',credentials:secret}})).error);
   assert.ok((await send(input,{})).error);
-  assert.equal((await send(input, { url: 'http://example.org' + path })).error.code, -32602);
+  assert.equal((await send(input, { url: 'ftp://example.org' + path })).error.code, -32602);
   assert.ok((await send(input,undefined,secret)).error);
   assert.equal(q.claim(), undefined);
   for (const id of [0,'retry']) {
-    const ack = await send(input,undefined,id);
+    const ack = await send(input,callback,id);
     assert.equal(ack.id, id);
     assert.deepEqual(ack.result.task, { id:contextId,contextId,status:{state:'TASK_STATE_WORKING'} });
     assert.equal(q.lookup(contextId).state,'queued');
@@ -99,7 +101,7 @@ test('one bearer, closed schemas, no old credentials, immediate durable ACK and 
   assert.ok((await send({...input,follow_up_to:randomUUID()})).error);
   q.db.close();
   const recovered = new Queue(config);
-  assert.equal(recovered.claim().task, 'Hello');
+  assert.equal(recovered.claim().task, input.task);
   assert.equal(recovered.claim(), undefined);
   recovered.db.close();
   assert.ok(!readFileSync(join(config.directory,'queue-v3.sqlite3')).includes(secret));
@@ -183,15 +185,19 @@ test('no redirects or bearer; classify only exact receipts, bounded failures and
   for(code of [408,429,500,503,0]) assert.equal((await send()).retry,true);
   code=202;reply='{"status":"accepted"}';
   assert.equal((await send()).diagnosis,null);
-  const unsafe = { url: 'http://example.org' + path, body: '{}', expires: Date.now() + 2000 };
+  const unsafe = { url: 'http://example.org' + path + '?', body: '{}', expires: Date.now() + 2000 };
   assert.equal((await deliver({secret}, unsafe)).diagnosis, 'invalid delivery');
 });
 
 test('report validation, normal multiline answers, limits, no transport data',()=>{
   const encode=r=>notification(randomUUID(),r,[secret,good]);
   assert.match(encode({...report,summary:'line one\nline two'}),/TASK_STATE_COMPLETED/);
+  assert.match(encode({...report,summary:'Basic checks passed. Check the Bearer header. Reauthorization: done. Authorization:'}),/TASK_STATE_COMPLETED/);
+  const blocked=encode({...report,outcome:'needs_input',question:secret});
+  assert.match(blocked,/TASK_STATE_INPUT_REQUIRED/);
+  assert.ok(!blocked.includes(secret));
   for (const patch of [{summary:secret},{summary:good},{extra:true},{evidence:[secret]},
-    {summary:'界'.repeat(3000)},{outcome:'needs_input'}]) {
+    {summary:'界'.repeat(3000)},{summary:'Bearer private-value'},{summary:'{"password":"example"}'}]) {
     const body=encode({...report,...patch});
     assert.ok(!body.includes(secret)); assert.match(body,/TASK_STATE_FAILED/);
   }
