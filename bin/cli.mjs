@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
 import { configure, fatal, health, serve } from '../src/index.mjs';
 
 process.umask(0o077);
@@ -9,7 +8,7 @@ if (!['serve', 'health'].includes(command) || !path || process.argv.length !== 4
   process.exit(2);
 }
 try {
-  const config = configure(JSON.parse(readFileSync(path, 'utf8')));
+  const config = configure(path);
   if (command === 'health') {
     await health(config);
     console.log('Agent Card ready');

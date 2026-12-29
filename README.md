@@ -1,162 +1,149 @@
-# pi-a2a-async
+# a2a-async for Pi
 
-A Pi package for asynchronous, authenticated investigations. One user service
-accepts A2A 1.0 JSON-RPC SendMessage requests, commits them to SQLite and
-replies immediately. A bounded pool of Pi RPC workers returns final Tasks by
-push. The Pi extension only guards worker tools; opening an ordinary Pi session
-does not open a listener.
+One receiver, one shared secret, your normal Pi agent. Send a task from
+[Hermes A2A Async 0.7.0](https://github.com/tarkilhk/hermes-a2a-async/blob/2f3f70c487b65068a09b100db12d2a241581ed97/PROTOCOL.md)
+and get the answer back in the originating chat. Use **`/a2a-async`** in Pi Web
+to configure the receiver. Installing the extension alone never starts it.
 
-This implements the [Hermes async v2 profile](https://github.com/tarkilhk/hermes-a2a-async/blob/997597b28846052b0f652c4a6580631b512956de/PROTOCOL.md),
-not all A2A methods. No plugin or Python web libraries are needed by the server.
+**Breaking change: contract v3 only.** Drain previous work and stop the old
+receiver before upgrading both ends. This release uses a new database and
+does not migrate or replay old work. Start new conversations. Keep previous
+state private until you can securely retire it.
 
-## Install and try it
+## Before enabling
 
-Use Linux with Node 24, Pi CLI 1.12.0 (tested), Python 3.9+ with Linux pidfds,
-and systemd user services. Configure a working Pi model for the service account
-first. Use a dedicated, unprivileged account. This is a Git package, not an npm
-registry release.
+Use a trusted peer. Whoever holds the shared secret can submit work with
+the service user's normal Pi tools, workspace, extensions, network access and
+permissions, and choose where replies go. This is not a sandbox or a
+read-only agent. Prefer a dedicated unprivileged account. Use a private
+tunnel, not a public listener. Do not log headers or bodies.
+
+Requirements: Linux with systemd user services, Node 24, Pi CLI (tested with
+1.12), Python 3.9+ with Linux pidfds for child cleanup. Configure a working
+model and any workspace trust decisions locally first.
+
+## Install
+
+In Pi Web → Settings → Plugins, add `git:github.com/tarkilhk/pi-a2a-async`
+globally, or use the CLI:
 
 ```sh
 pi install git:github.com/tarkilhk/pi-a2a-async
 pi list
+```
+
+Prefer a reviewed revision by appending `@<full-commit>` to the source.
+An unpinned install can be updated with `pi update git:github.com/tarkilhk/pi-a2a-async`.
+Pinned installations need an explicit new ref. This is a Git package, not
+an npm registry release.
+
+For a **standalone** installation:
+
+```sh
 pkg="$HOME/.pi/agent/git/github.com/tarkilhk/pi-a2a-async"
 cfg="$HOME/.config/pi-a2a-async"
 umask 077
 mkdir -p "$cfg" "$HOME/.config/systemd/user"
 cp -n "$pkg/examples/agent.json" "$cfg/config.json"
-node -e "const fs=require('node:fs'); fs.writeFileSync(process.argv[1],require('node:crypto').randomBytes(32).toString('base64url'),{mode:0o600,flag:'wx'})" "$cfg/editor.bearer"
-```
-
-The example is a second agent called **Research Desk**. It reviews supplied
-text with **no tools** and uses the default Pi model. Provision the bearer to
-the client through your secret manager; don't put it on a command line. The
-client must listen for notifications on the configured callback URL. Everything
-uses loopback by default. Use a private tunnel or authenticated TLS ingress for
-other machines, with header and body logging disabled.
-
-Start **one** receiver. To run in the foreground:
-
-```sh
-node "$pkg/bin/cli.mjs" serve "$cfg/config.json"
-# In another shell, with pkg and cfg set as above:
-node "$pkg/bin/cli.mjs" health "$cfg/config.json"
-```
-
-For production stop the foreground instance first. Adjust Node, Pi PATH and
-the checkout path in the example if `pi list` or your install layout differs.
-
-```sh
+# Only if you do not already have the paired secret:
+( set -C; openssl rand -hex 32 > "$cfg/bearer" )
 install -m 0644 "$pkg/examples/pi-a2a-async.service" "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
+```
+
+Provision the **same text** to Hermes through your secret manager. If Hermes
+already has the secret, provision it here instead of generating one. The
+`bearer` file must be owned by the service account, mode 0600, with one
+16–512 character printable ASCII value (no spaces; final newline optional).
+Use a random 32-byte or stronger key. Never put it in a prompt, URL, service
+arguments or environment. Check the example unit's Node path, Pi PATH,
+working directory and package path before use.
+
+## Configure
+
+Reload your Pi Web session and run **`/a2a-async`** in a regular, non-chat-only
+session (Pi Web 0.26.1 tested). The side panel shows the local endpoint,
+key file permissions and unit state. Save the port while stopped. Set workers
+(1–32, default 1) and timeout (1–86400 seconds, default 600). Save never starts
+or restarts anything. Confirm Enable, Disable or Restart separately. Stop
+only after work has drained. **Test listener** checks for a local 401 without
+sending credentials; it is not an authenticated or end-to-end check.
+
+- `config.json` is just `{"port":8181}`. Listen and advertise on IPv4 loopback.
+- Optional `runtime.json` beside it stores panel limits, e.g.
+  `{"workers":1,"timeout":600}`.
+- The secret is never displayed or edited by the panel. The key file indicator
+  checks metadata only. The receiver validates the value at startup.
+
+Terminal alternatives (use the same variables as above):
+
+```sh
 systemctl --user enable --now pi-a2a-async.service
 node "$pkg/bin/cli.mjs" health "$cfg/config.json"
+systemctl --user disable --now pi-a2a-async.service
 ```
 
-Health verifies authenticated discovery for each sender without starting work.
-Stop with `systemctl --user disable --now pi-a2a-async.service`. To update an
-unpinned install, drain work first, stop the unit, run
-`pi update git:github.com/tarkilhk/pi-a2a-async`, then start and check health.
-Reinstall an updated unit example if needed. For a fixed version use
-`pi install git:github.com/tarkilhk/pi-a2a-async@<full-commit>` instead.
-A pinned ref does not advance automatically. Prefer a reviewed commit.
+For a foreground run use `node "$pkg/bin/cli.mjs" serve "$cfg/config.json"`
+instead of systemd. Only run one instance. Stop and disable it before
+removing or updating the package. Do not enable the example unit if your
+host manages its own receiver.
 
-## Configuration
+## What runs
 
-See [examples/agent.json](examples/agent.json). Restart the service after changes.
+Discovery and SendMessage require `Authorization: Bearer <secret>`. The Agent
+Card at `/.well-known/agent-card.json` advertises the same origin's `/a2a`.
+This is a narrow A2A 1.0 JSON-RPC profile, not a general-purpose A2A server.
+See the linked v3 specification for examples.
 
-- `listen.host` is a loopback address (127.0.0.1 or ::1); `listen.port` is the
-  local port. `origin` is the canonical advertised HTTPS origin, or HTTP on
-  loopback, without a trailing slash. GET `/.well-known/agent-card.json`
-  advertises POST `/a2a`, using the local `identity` and `skills`.
-- Each entry in `senders` has a unique stable `id`, a distinct `bearerFile`
-  (owner-only, e.g. 0600; 32–512 printable non-space ASCII characters) and
-  `allowedCallbackUrls`. These are exact absolute URLs ending in
-  `/a2a/notifications`, with no query, fragment, userinfo or path variations.
-  The only inbound secret source is the protected file. Do not reassign IDs.
-- `directory` must be a dedicated private directory, not your home. It contains
-  `queue.sqlite3` and `sessions/<random-root>/`. Paths may be absolute or
-  start with `~/`. Never open worker sessions in another client or expose the
-  database in telemetry. `workerLimit` is 1–32; `budgetMs` is 1–86400000.
-- `profile.prompt` supplies local instructions. Optional `model` is a Pi
-  provider/model; `piBin` defaults to pi on PATH. No remote profile override.
-  To permit reading one curated file, set `tools` to `["read"]` and
-  `readFiles` to its exact absolute path in an array. Mention that path in
-  the prompt. Use trusted, immutable files, not symlinks, secrets or state.
-- For native MCP, list `codemode`, optionally `tool_search`, and exact
-  `mcp__server__tool` names in `tools`. No wildcard, shell or editing tools.
-  MCP stays disabled without explicit grants. Only trust audited servers and
-  methods: a read-sounding tool may also mutate data. The worker extension
-  checks direct and nested calls. Optional `profile.extension` is a local
-  trusted Pi policy with absolute `path` and the `command` it registers.
-  Both that command and the built-in guard must appear before prompting.
-  Pi extensions are trusted code, not an OS sandbox.
-- Workers receive HOME, PATH, offline mode, policy and ownership flags, plus
-  only explicitly named local `profile.inherit` environment variables and
-  non-secret literals in `profile.environment`. Do not pass transport keys.
-  Normal user extensions, skills and project context are disabled for workers.
+The authenticated request supplies exactly one push URL, via
+`params.configuration.taskPushNotificationConfig.url`. HTTPS or loopback
+HTTP only, exact path `/a2a/notifications`, no userinfo, query, fragment or
+redirects. No destination, auth or chat selectors in task data. Tasks are
+limited to 8192 UTF-8 bytes. A new request UUID with `follow_up_to` continues
+a finished parent's Pi session; writers on that session serialize.
 
-## Protocol and recovery
+SQLite commits before the working ACK. Task ID equals context UUID. An
+identical retry can change the RPC ID and requeue the stored notification,
+never replace its binding or repeat inference. Interrupted work is failed,
+not blindly rerun. Queued work resumes. State is under
+`~/.local/share/pi-a2a-async/` (private `queue-v3.sqlite3` and `sessions/`).
+Delivery data expires after 24 hours; replay digests and Pi session files
+persist. Back up, restrict and retire that directory accordingly.
 
-Both endpoints require the sender bearer. Send JSON-RPC 2.0 with
-`A2A-Version: 1.0` and `Content-Type: application/json`. Use the same fresh
-UUIDv4 for messageId and contextId, one ROLE_USER text/plain part containing
-serialized JSON with `task` (1–8192 UTF-8 bytes) and optional `follow_up_to`.
-Inline configuration requires returnImmediately and a fresh 32-byte unpadded
-base64url push bearer. The public Task ID equals the request UUID; the internal
-root is independent. See the linked profile for full wire examples.
+Workers receive task text only, not authorization, reply URLs or signatures.
+Pi runs in RPC mode with a separate session per root. No special system prompt,
+tool restrictions or trust flags. Normal approval mechanisms remain in force.
+Blocking Pi dialogs end this request as input-required without answering
+the dialog. A follow-up is not an approval. Protect the account: tools running
+as the same OS user can access that user's files. The transport is not a
+security boundary against a malicious peer or local extension.
 
-Only an identical retry (apart from RPC ID) may requeue a saved notification.
-A new question needs a fresh UUID and grant, naming a finished same-sender
-parent. Siblings share one serialized session. The service never blindly
-repeats running work after a crash. Queued work resumes; interrupted work fails
-explicitly. Linux ownership tags and pidfds clean detached workers. Use the
-supplied cgroup settings for crash cleanup. Failure to verify cleanup is fatal.
+Plain answers become `summary` with `evidence: []`. Explicit structured
+completed, failed and needs_input reports are also supported. Unsafe or
+oversized reports fail closed. Compact reports are limited to 8192 bytes;
+notifications to 16384. Push uses `application/a2a+json`, never an Authorization
+header. `X-A2A-Signature` is `sha256=` plus the lowercase HMAC-SHA256 of
+the **exact POST bytes** with the UTF-8 secret. Do not base64-decode it.
+202/accepted or 200/duplicate confirms receipt. Transport failures, 408, 429
+and 5xx back off from one second to five minutes. Other replies stop automatic
+delivery and log only a sanitized reason.
 
-Reports use completed, failed or needs_input. The normalized report is at most
-8192 bytes; pushes are at most 16384 bytes. The same stored bytes and per-task
-grant are reused. No redirects. 202/accepted and 200/duplicate stop retries;
-transport failures, 408, 429 and 5xx back off from 1 second to 5 minutes.
-401 revokes the grant; other errors stop automatic attempts. Local expiry
-purges grants, task text and delivery bodies after 24 hours from first receipt
-(or at next startup after downtime); the client can expire them earlier.
-Replay digests, scope, identifiers and session files remain sensitive.
-Do not include secrets in prompts or results. Redaction is defense in depth.
+## Host integration
 
-## Embedding
-
-For an application dependency use
-`npm install --save-exact git+https://github.com/tarkilhk/pi-a2a-async.git#<full-commit>`
-and commit its lockfile. Launch in a **dedicated process**, not a Pi startup hook:
-
-```js
-import { configure, serve } from 'pi-a2a-async';
-import { readFileSync } from 'node:fs';
-process.umask(0o077);
-const config = configure(JSON.parse(readFileSync(process.argv[2], 'utf8')));
-serve(config, {
-  async prepare({ task, parent, history }) {
-    // Local policy only. Scope is private and persists after grant expiry.
-    return { scope: {}, context: { audience: 'editors' }, disableTools: true };
-  },
-  redact(text) { return text; },
-  result(report) { return report; }
-});
-```
-
-All three hooks are optional. A preparation failure prevents worker launch;
-return a safe `refusal` string for a policy denial. History contains earlier
-task text (null after expiry) and scope. Never put secrets in scope. The
-synchronous redactor filters prompt text; changed request or report fields
-are rejected. The synchronous result hook transforms the worker's JSON before
-strict validation. Hooks receive no callback settings. Use `await health(config)`
-in a separate process for readiness.
+Hosts can import `configure(configPath, { name, directory, piBin, cwd })`,
+`serve(config, redact?)` and `health(config)` in a dedicated process. A local
+launcher can choose the usual Pi workspace and environment. To point the
+panel at that host, set `"a2aAsync":{"service":"example-agent"}` in the
+account's global `~/.pi/agent/settings.json`. This selects
+`example-agent.service` and `~/.config/example-agent/`, locks the managed
+port, and uses an `enabled` marker there for explicit lifecycle controls.
+The host must support those conventions. No project or remote override.
 
 ## Development and license
 
-Run `npm test` from a checkout with Pi on PATH. Tests use temporary state,
-a synthetic model, fake data and local listeners. To test a packed install,
-point `TEST_PACKAGE` at the installed package directory and run
-`node --test test/standalone.test.mjs`.
+`npm test` uses temporary state, local HTTP fixtures, a simulated model and
+real Pi RPC. No model subscription or live service required. To test a packed
+artifact set `TEST_PACKAGE` to the extracted package directory.
 
-Licensor: tarkilhk. Apache License 2.0 **with the Commons Clause License
-Condition v1.0**. See [LICENSE](LICENSE) for the entire notice and terms.
+Licensor: tarkilhk. Apache License 2.0 with the Commons Clause License
+Condition v1.0. See [LICENSE](LICENSE).

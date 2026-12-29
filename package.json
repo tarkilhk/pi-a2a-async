@@ -1,8 +1,8 @@
 {
   "name": "pi-a2a-async",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Authenticated asynchronous A2A investigations with isolated Pi RPC sessions and durable push delivery",
+  "description": "a2a-async: signed asynchronous tasks for normal Pi sessions, with a Pi Web panel",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
@@ -14,7 +14,7 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/worker.mjs"
+      "./a2a-async.mjs"
     ]
   },
   "exports": {
@@ -27,7 +27,8 @@
   },
   "files": [
     "src",
-    "extensions",
+    "a2a-async.mjs",
+    "web",
     "bin",
     "examples"
   ],

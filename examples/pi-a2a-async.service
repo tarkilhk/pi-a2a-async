@@ -1,9 +1,10 @@
 [Unit]
-Description=Asynchronous Pi investigations
+Description=a2a-async receiver
 After=network-online.target
 
 [Service]
 Type=simple
+WorkingDirectory=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/node %h/.pi/agent/git/github.com/tarkilhk/pi-a2a-async/bin/cli.mjs serve %h/.config/pi-a2a-async/config.json
 Restart=on-failure

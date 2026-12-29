@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, request as http } from 'node:http';
 import { request as https } from 'node:https';
 const sensitive = text => /\b(?:Bearer|Basic)\s+\S+|(?:password|token|secret|api[_-]?key)\s*[:=]|https?:\/\/[^/\s]+:[^/\s]+@/i.test(text);
@@ -24,27 +24,33 @@ export class RpcError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-export function grantAllowed({ allowedCallbackUrls, bearer }, url, token) {
-  return allowedCallbackUrls.includes(url) && typeof token === 'string'
-    && token.length === 43 && token !== bearer
-    && Buffer.from(token, 'base64url').toString('base64url') === token;
+// Check the raw authority and path before URL normalization (including empty
+// queries, encoded hosts, userinfo and dot segments). Never resolve HTTP names.
+export function replyURL(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  const match = /^(https?):\/\/(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?\/a2a\/notifications$/i.exec(value);
+  if (!match || !value.endsWith('/a2a/notifications') || (match[3] && Number(match[3]) === 0)) return null;
+  const url = URL.parse(value);
+  if (!url || url.hostname !== match[2].toLowerCase() || url.hostname.startsWith('.') || url.hostname.includes('..')) return null;
+  if (url.protocol === 'http:') {
+    if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
+    if (!/^127(?:\.\d+){3}$/.test(url.hostname) && url.hostname !== '[::1]') return null;
+  }
+  return url;
 }
 
-function parseRequest(rpc, peer) {
-  const { allowedCallbackUrls, bearer } = peer;
+function parseRequest(rpc, secret) {
   const message = rpc.params?.message;
   const part = message?.parts?.[0];
-  const invalid = new RpcError(-32602, 'Invalid investigation parameters');
+  const invalid = new RpcError(-32602, 'Invalid task parameters');
   if (!only(rpc, 'jsonrpc', 'id', 'method', 'params') || rpc.jsonrpc !== '2.0')
     throw new RpcError(-32600, 'Invalid request');
   if (rpc.method !== 'SendMessage') throw new RpcError(-32601, 'Unsupported method');
   const config = rpc.params?.configuration;
   const push = config?.taskPushNotificationConfig;
-  const auth = push?.authentication;
   if (!only(rpc.params, 'message', 'configuration')
       || !only(config, 'returnImmediately', 'taskPushNotificationConfig') || config.returnImmediately !== true
-      || !only(push, 'url', 'authentication') || !only(auth, 'scheme', 'credentials')
-      || auth.scheme !== 'Bearer' || !grantAllowed(peer, push.url, auth.credentials)
+      || !only(push, 'url') || !replyURL(push.url) || push.url.includes(secret)
       || !only(message, 'role', 'messageId', 'contextId', 'parts')
       || message.role !== 'ROLE_USER' || message.messageId !== message.contextId || !uuid(message.contextId)
       || !Array.isArray(message.parts) || message.parts.length !== 1
@@ -55,11 +61,9 @@ function parseRequest(rpc, peer) {
   if (!only(input, 'task', 'follow_up_to') || !nonblank(input.task) || Buffer.byteLength(input.task) > 8192
       || ('follow_up_to' in input && (!uuid(input.follow_up_to) || input.follow_up_to === message.contextId)))
     throw invalid;
-  if (message.contextId === bearer || input.follow_up_to === bearer
-      || sensitive(input.task)
-      || [bearer, auth.credentials, ...allowedCallbackUrls].some(value => input.task.includes(value))) throw invalid;
-  return { context: message.contextId, task: input.task, parent: input.follow_up_to ?? null,
-    url: push.url, token: auth.credentials };
+  if ([message.contextId, input.follow_up_to, input.task].some(text => text?.includes(secret))
+      || sensitive(input.task) || input.task.includes(push.url)) throw invalid;
+  return { context: message.contextId, task: input.task, parent: input.follow_up_to ?? null, url: push.url };
 }
 
 async function json(stream, limit) {
@@ -75,8 +79,7 @@ async function json(stream, limit) {
 }
 
 export function receiver(config, accept, redact = text => text) {
-  const peers = config.senders.map(peer => ({ peer, expected: Buffer.from('Bearer ' + peer.bearer) }));
-  const keys = config.senders.map(peer => peer.bearer);
+  const expected = Buffer.from('Bearer ' + config.secret);
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     const send = (code, data) => {
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -84,9 +87,8 @@ export function receiver(config, accept, redact = text => text) {
     };
     const received = Date.now();
     const auth = Buffer.from(req.headers.authorization ?? '');
-    const sender = peers.find(({ expected }) => auth.length === expected.length && timingSafeEqual(auth, expected));
-    if (!sender || req.headersDistinct.authorization?.length !== 1) return send(401, {});
-    const { peer } = sender;
+    if (req.headersDistinct.authorization?.length !== 1 || auth.length !== expected.length
+        || !timingSafeEqual(auth, expected)) return send(401, {});
     if (req.method === 'GET' && req.url === cardPath) return send(200, card(config));
     if (req.method !== 'POST' || req.url !== '/a2a') return send(404, {});
     if (req.headers['a2a-version'] !== '1.0' || !/^application\/json(?:;|$)/i.test(req.headers['content-type']))
@@ -98,13 +100,12 @@ export function receiver(config, accept, redact = text => text) {
       if (!nonblank(rpc?.id) && !Number.isSafeInteger(rpc?.id)) throw new RpcError(-32600, 'Invalid request');
       // Do not reflect a credential injected into the correlation ID, even on errors.
       const push = rpc.params?.configuration?.taskPushNotificationConfig;
-      if ([...keys, push?.authentication?.credentials, push?.url].some(value =>
+      if ([config.secret, push?.url].some(value =>
         nonblank(value) && String(rpc.id).includes(value))) throw new RpcError(-32600, 'Invalid request');
       id = rpc.id;
-      const request = parseRequest(rpc, peer);
-      if (keys.some(k => k === request.token || k === request.context || k === request.parent || request.task.includes(k))
-          || redact(request.task) !== request.task) throw new RpcError(-32602, 'Invalid input');
-      accept({ ...request, sender: peer.id, received });
+      const request = parseRequest(rpc, config.secret);
+      if (redact(request.task) !== request.task) throw new RpcError(-32602, 'Invalid input');
+      accept({ ...request, received });
       send(200, { jsonrpc: '2.0', id, result: { task: {
         id: request.context, contextId: request.context, status: { state: 'TASK_STATE_WORKING' },
       } } });
@@ -135,8 +136,7 @@ export function notification(context, value, secrets, redact = text => text) {
   }
   const question = value?.outcome === 'needs_input';
   const clean = str => nonblank(str)
-    && !/[\r\n]|\x60{3}|-----BEGIN |(?:password|secret|token)\s*[:=]|\b(?:gh[pousr]_|sk-)[\w-]{16,}/i.test(str)
-    && !/^\s*(?:\{.*\}|\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d|\[?(?:DEBUG|INFO|WARN|ERROR)[:\]])/.test(str)
+    && !/-----BEGIN |\b(?:gh[pousr]_|sk-)[\w-]{16,}/i.test(str)
     && !sensitive(str) && redact(str) === str && !secrets.some(secret => secret && str.includes(secret));
   if (only(value, 'outcome', 'summary', 'evidence', ...(question ? ['question'] : []))
       && typeof value.outcome === 'string' && Object.hasOwn(states, value.outcome)
@@ -146,24 +146,28 @@ export function notification(context, value, secrets, redact = text => text) {
     const body = encode(value);
     if (Buffer.byteLength(normalized) <= 8192 && Buffer.byteLength(body) <= 16384) return body;
   }
-  return encode(failure('Investigator returned an invalid or unsafe report.'));
+  return encode(failure('Pi returned an unsafe, invalid or oversized answer.'));
 }
 
 // Direct, single-hop HTTP. Do not use a proxy, redirect handler or shared
 // authorization header. Never propagate a transport error or response body.
-export async function deliver(peer, grant) {
-  const { deliveryMs = 10_000 } = peer;
-  const { url, token, expires, body } = grant;
-  if (!grantAllowed(peer, url, token))
-    return { diagnosis: 'registration no longer allowed' };
+export function signature(secret, body) {
+  return 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
+}
+
+export async function deliver({ secret, deliveryMs = 10_000 }, item) {
+  const { expires } = item;
+  const url = replyURL(item.url);
+  if (!url || item.url.includes(secret) || item.body.includes(secret)) return { diagnosis: 'invalid delivery' };
+  const body = Buffer.from(item.body, 'utf8');
   const remaining = expires - Date.now();
   if (remaining <= 0) return { diagnosis: 'expired' };
   try {
-    const post = url.startsWith('https:') ? https : http;
+    const post = url.protocol === 'https:' ? https : http;
     const response = await new Promise((resolve, reject) => {
       const req = post(url, {
         method: 'POST', agent: false, signal: AbortSignal.timeout(Math.min(deliveryMs, remaining)),
-        headers: { 'Content-Type': 'application/a2a+json', Authorization: 'Bearer ' + token,
+        headers: { 'Content-Type': 'application/a2a+json', 'X-A2A-Signature': signature(secret, body),
           'Content-Length': Buffer.byteLength(body) },
       }, resolve);
       req.on('error', reject);
@@ -173,12 +177,12 @@ export async function deliver(peer, grant) {
     if (status === 200 || status === 202) {
       try {
         const reply = await json(response, 16_384);
-        if (reply?.status === (status === 202 ? 'accepted' : 'duplicate')) return { diagnosis: null };
+        if (only(reply, 'status') && reply.status === (status === 202 ? 'accepted' : 'duplicate')) return { diagnosis: null };
       } catch (err) {
         if (!(err instanceof RpcError)) throw err;
       }
     } else response.destroy();
-    return { diagnosis: 'HTTP ' + status, revoke: status === 401,
+    return { diagnosis: 'HTTP ' + status,
       retry: status === 408 || status === 429 || (status >= 500 && status < 600) };
   } catch {
     return { diagnosis: 'transport failure', retry: true };

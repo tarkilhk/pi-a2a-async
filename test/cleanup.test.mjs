@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { investigate, PiRpcSession } from '../src/index.mjs';
+import { runTask, PiRpcSession } from '../src/index.mjs';
 
 test('inaccessible ownership metadata requires a confirmed exit on the same pidfd', () => {
   const helper = fileURLToPath(new URL('../src/cleanup.py', import.meta.url));
@@ -55,13 +55,13 @@ test('budget expiry stops the RPC worker and its detached child before returning
       }
       const data = type === 'get_state' ? { sessionId: arg('--session-id'),
         sessionFile: arg('--session-dir') + '/file', messageCount: 0 } :
-        { commands: [{ name: 'a2a-worker-guard', source: 'extension' }] };
+        { disposition: 'started' };
       console.log(JSON.stringify({type:'response', id, success:true, data}));
     });
   `, { mode: 0o700 });
   let rpc;
-  const answer = await investigate({ root: randomUUID(), task: 'timeout' }, {
-    directory, profile: { piBin, prompt: 'Fixture', tools: [] }, budgetMs: 1500,
+  const answer = await runTask({ root: randomUUID(), task: 'timeout' }, {
+    directory, cwd: directory, piBin, budgetMs: 1500,
     launch: options => (rpc = new PiRpcSession(options)),
   });
   assert.match(answer.summary, /timed out/);

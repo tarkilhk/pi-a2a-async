@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -27,42 +27,41 @@ async function listen(server) {
   return server.address().port;
 }
 
-test('standalone service: real Pi RPC, simulated editor model, permitted and blocked reads', async t => {
+test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automatic approval', async t => {
   const home = mkdtempSync(join(tmpdir(), 'editor-'));
   const agent = join(home, '.pi/agent');
   const document = join(home, 'sample.txt');
-  const secretFile = join(home, 'editor.bearer');
   const path = join(home, 'config.json');
   const bearer = token();
   const models = [];
   const posts = [];
-  const grants = new Map();
   const fake = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const body = JSON.parse(Buffer.concat(chunks));
+    const raw = Buffer.concat(chunks);
+    const body = JSON.parse(raw);
     if (req.url === '/a2a/notifications') {
-      assert.ok(grants.get(body.task.id) === req.headers.authorization);
-      posts.push(body.task);
-      return res.writeHead(202).end('{"status":"accepted"}');
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(req.headers['content-type'], 'application/a2a+json');
+      assert.equal(req.headers['x-a2a-signature'], 'sha256=' + createHmac('sha256', bearer).update(raw).digest('hex'));
+      const prior = posts.find(p => p.task.id === body.task.id);
+      if (prior) assert.deepEqual(prior.raw, raw);
+      posts.push({ task: body.task, raw });
+      return res.writeHead(prior ? 200 : 202).end(prior ? '{"status":"duplicate"}' : '{"status":"accepted"}');
     }
     models.push(body);
+    if (models.length === 4) return res.writeHead(400).end('{}');
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({
       object: 'chat.completion.chunk', id: 'fixture', model: 'editor', created: 1,
       choices: [{ index: 0, delta, finish_reason }],
     }) + '\n\n');
-    if (models.length <= 2) {
-      const file = models.length === 1 ? document : secretFile;
-      send({ role: 'assistant', tool_calls: [{ index: 0, id: 'probe' + models.length, type: 'function',
-        function: { name: 'read', arguments: JSON.stringify({ path: file }) } }] });
+    if (models.length === 1 || models.length === 5) {
+      send({ role: 'assistant', tool_calls: [{ index: 0, id: 'probe', type: 'function',
+        function: { name: 'read', arguments: JSON.stringify({ path: models.length === 1 ? document : 'ask-confirm' }) } }] });
       send({}, 'tool_calls');
     } else {
-      const result = models.length === 3
-        ? { outcome: 'needs_input', summary: 'Audience missing.', evidence: [], question: 'Who will read it?' }
-        : models.length === 4 ? { outcome: 'completed', summary: 'Clear for students.', evidence: ['Passage'] }
-        : { outcome: 'failed', summary: 'No text supplied.', evidence: [] };
-      send({ role: 'assistant', content: JSON.stringify(result) });
+      send({ role: 'assistant', content: models.length === 2 ? 'Birds.\nMore details: café' : 'Clear for students.' });
       send({}, 'stop');
     }
     res.end('data: [DONE]\n\n');
@@ -71,18 +70,22 @@ test('standalone service: real Pi RPC, simulated editor model, permitted and blo
   const holder = createServer();
   const port = await listen(holder);
   await new Promise(resolve => holder.close(resolve));
-  const config = JSON.parse(readFileSync(join(root, 'examples/agent.json')));
-  const url = endpoint + '/a2a/notifications';
   const origin = 'http://127.0.0.1:' + port;
-  config.listen.port = port;
-  config.origin = origin;
-  config.directory = join(home, 'state');
-  config.senders = [{ id: 'editor', bearerFile: secretFile, allowedCallbackUrls: [url] }];
-  Object.assign(config.profile, { model: 'local/editor', tools: ['read'], readFiles: [document] });
-  mkdirSync(agent, { recursive: true });
+  const url = endpoint + '/a2a/notifications';
+  mkdirSync(join(agent, 'extensions'), { recursive: true });
+  writeFileSync(join(home, 'AGENTS.md'), 'Fixture workspace instructions.');
+  writeFileSync(join(agent, 'extensions/approval.ts'), `
+    export default pi => pi.on('tool_call', async (e,ctx) => {
+      if (e.input.path === 'ask-confirm') {
+        if (await ctx.ui.confirm('Local decision', 'Proceed?')) throw Error('unexpected approval');
+        return {block:true};
+      }
+    });
+  `);
+  writeFileSync(join(agent, 'settings.json'), JSON.stringify({defaultProvider:'local',defaultModel:'editor'}));
   writeFileSync(document, 'A short passage about birds.');
-  writeFileSync(secretFile, bearer, { mode: 0o600 });
-  writeFileSync(path, JSON.stringify(config));
+  writeFileSync(join(home, 'bearer'), bearer, { mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ port }));
   writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { local: {
     api: 'openai-completions', apiKey: 'fixture', baseUrl: endpoint + '/v1',
     models: [{ id: 'editor', name: 'Editor' }],
@@ -107,41 +110,42 @@ test('standalone service: real Pi RPC, simulated editor model, permitted and blo
     if (service.exitCode !== null) assert.fail('Service exited');
     try {
       const res = await fetch(origin + '/.well-known/agent-card.json', { headers });
-      assert.equal((await res.json()).name, 'Research Desk');
+      assert.equal((await res.json()).name, 'Pi');
       break;
     } catch (err) { if (err.cause?.code !== 'ECONNREFUSED') throw err; }
     await delay(20);
   }
   await promisify(execFile)(process.execPath, [bin, 'health', path], opts);
-  async function ask(task, follow_up_to) {
-    const contextId = randomUUID();
-    const credentials = token();
-    grants.set(contextId, 'Bearer ' + credentials);
+  async function ask(task, follow_up_to, contextId = randomUUID()) {
+    const n = posts.length;
     const res = await fetch(origin + '/a2a', { method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json', 'A2A-Version': '1.0' },
       body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method: 'SendMessage', params: {
         message: { contextId, messageId: contextId, role: 'ROLE_USER',
           parts: [{ mediaType: 'text/plain', text: JSON.stringify({ task, follow_up_to }) }] },
-        configuration: { returnImmediately: true,
-          taskPushNotificationConfig: { url, authentication: { scheme: 'Bearer', credentials } } },
+        configuration: { returnImmediately: true, taskPushNotificationConfig: { url } },
       } }),
     });
     assert.equal((await res.json()).result.task.id, contextId);
-    await waitFor(() => posts.some(p => p.id === contextId));
-    return posts.find(p => p.id === contextId);
+    await waitFor(() => posts.length > n);
+    return posts[n].task;
   }
   const first = await ask('Review the bird passage');
-  assert.equal(first.status.state, 'TASK_STATE_INPUT_REQUIRED', first.status.message.parts[0].data.summary);
+  assert.equal(first.status.state, 'TASK_STATE_COMPLETED', first.status.message.parts[0].data.summary);
+  assert.deepEqual(first.status.message.parts[0].data, { summary: 'Birds.\nMore details: café', evidence: [] });
+  await ask('Review the bird passage', undefined, first.id);
+  assert.equal(models.length, 2);
   assert.equal((await ask('Students', first.id)).status.state, 'TASK_STATE_COMPLETED');
   assert.equal((await ask('Separate request')).status.state, 'TASK_STATE_FAILED');
-  const history = JSON.stringify(models);
-  for (const value of [bearer, url, ...Array.from(grants.values(), v => v.slice(7))]) {
-    assert.ok(!history.includes(value) && !Buffer.concat(logs).includes(value));
+  assert.equal((await ask('Check access')).status.state, 'TASK_STATE_INPUT_REQUIRED');
+  assert.equal(models.length, 5);
+  for (const value of [bearer, url]) {
+    assert.ok(!JSON.stringify(models).includes(value) && !Buffer.concat(logs).includes(value));
   }
-  assert.deepEqual(models[0].tools.map(tool => tool.function.name), ['read']);
-  assert.match(JSON.stringify(models[2].messages), /short passage about birds/);
-  assert.match(JSON.stringify(models[2].messages), /Not permitted/);
-  assert.match(JSON.stringify(models[3].messages), /Review the bird passage/);
-  assert.doesNotMatch(JSON.stringify(models[4].messages), /Review the bird passage/);
-  assert.equal(readdirSync(join(config.directory, 'sessions')).length, 2);
+  for (const name of ['bash','read','write','edit']) assert.ok(models[0].tools.some(t => t.function.name === name));
+  assert.match(JSON.stringify(models[0]), /Fixture workspace instructions/);
+  assert.match(JSON.stringify(models[1].messages), /short passage about birds/);
+  assert.match(JSON.stringify(models[2].messages), /Review the bird passage/);
+  assert.doesNotMatch(JSON.stringify(models[3].messages), /Review the bird passage/);
+  assert.equal(readdirSync(join(home, '.local/share/pi-a2a-async/sessions')).length, 3);
 });
