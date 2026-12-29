@@ -84,6 +84,7 @@ test('one bearer, closed schemas, no old credentials, immediate durable ACK and 
     {task:'é'.repeat(4097)}, {...input,follow_up_to:contextId}]) assert.ok((await send(bad)).error);
   assert.ok((await send(input,{url:good, authentication:{scheme:'Bearer',credentials:secret}})).error);
   assert.ok((await send(input,{})).error);
+  assert.equal((await send(input, { url: 'http://example.org' + path })).error.code, -32602);
   assert.ok((await send(input,undefined,secret)).error);
   assert.equal(q.claim(), undefined);
   for (const id of [0,'retry']) {
@@ -182,7 +183,8 @@ test('no redirects or bearer; classify only exact receipts, bounded failures and
   for(code of [408,429,500,503,0]) assert.equal((await send()).retry,true);
   code=202;reply='{"status":"accepted"}';
   assert.equal((await send()).diagnosis,null);
-  assert.ok((await deliver({secret},{url:'http://example.org'+path,body:'{}'})).diagnosis);
+  const unsafe = { url: 'http://example.org' + path, body: '{}', expires: Date.now() + 2000 };
+  assert.equal((await deliver({secret}, unsafe)).diagnosis, 'invalid delivery');
 });
 
 test('report validation, normal multiline answers, limits, no transport data',()=>{

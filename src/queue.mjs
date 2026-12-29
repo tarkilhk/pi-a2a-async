@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { deliver, failure, replyURL, notification, RpcError } from './protocol.mjs';
+import { deliver, failure, notification, RpcError } from './protocol.mjs';
 
 const lifetime = 86_400_000;
 
@@ -67,7 +67,7 @@ export class Queue {
   }
 
   accept({ context, task, parent, url, received = Date.now() }) {
-    if (!replyURL(url) || [task, url, context, parent].some(v => v?.includes(this.secret)))
+    if ([task, url, context, parent].some(v => v?.includes(this.secret)))
       throw new RpcError(-32602, 'Invalid request');
     this.expire();
     const binding = createHash('sha256').update(JSON.stringify([task, parent, url])).digest('hex');

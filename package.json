@@ -1,6 +1,6 @@
 {
   "name": "pi-a2a-async",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "a2a-async: signed asynchronous tasks for normal Pi sessions, with a Pi Web panel",
   "type": "module",
