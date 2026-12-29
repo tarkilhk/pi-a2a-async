@@ -1,4 +1,5 @@
 import { control } from './src/control.mjs';
+import { secretChannel } from './src/secret-channel.mjs';
 
 export default function a2aAsync(pi) {
   pi.registerCommand('a2a-async', {
@@ -6,21 +7,27 @@ export default function a2aAsync(pi) {
     async handler(_args, ctx) {
       if (!ctx.hasUI || ctx.mode !== 'tui') return;
       await ctx.ui.custom((tui, _theme, _keys, done) => {
-        let view = {}, closed = false;
+        let view = {}, closed = false, channel;
         async function act(message) {
           if (closed || view.busy || (!view.state && message?.action !== 'refresh')) return;
           view = { ...view, busy: true, notice: '' };
           tui.requestRender();
-          try { view = await control(message); }
-          catch {
-            view = { ...view, busy: false, notice: message?.action === 'probe'
+          const saving = message?.action === 'saveSecret';
+          try {
+            const open = channel?.open;
+            if (!channel || saving) channel = await secretChannel();
+            view = await control(message, undefined, undefined, open);
+          } catch {
+            view = { ...view, busy: false, notice: saving
+              ? 'Could not save the shared secret. Check that the receiver is disabled and the folder is writable, then refresh.'
+              : message?.action === 'probe'
               ? 'No response. Check that the service is running.'
               : 'Could not apply or read settings. Check configuration and refresh.', error: true };
           }
           if (!closed) tui.requestRender();
         }
         pi.events.emit('pi-web/v1/claim-ui', {
-          entry: './web/panel.mjs', placement: 'panel', props: () => view, onMessage: act,
+          entry: './web/panel.mjs', placement: 'panel', props: () => ({ ...view, recipient: channel?.recipient }), onMessage: act,
         });
         void act({ action: 'refresh' });
         return {
@@ -30,7 +37,7 @@ export default function a2aAsync(pi) {
               .map(line => line.slice(0, width));
           },
           handleInput(key) { if (key === '\x1b') done(); },
-          invalidate() {}, dispose() { closed = true; },
+          invalidate() {}, dispose() { closed = true; channel = undefined; },
         };
       });
     },

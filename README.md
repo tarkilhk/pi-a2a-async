@@ -45,25 +45,19 @@ cfg="$HOME/.config/pi-a2a-async"
 umask 077
 mkdir -p "$cfg" "$HOME/.config/systemd/user"
 cp -n "$pkg/examples/agent.json" "$cfg/config.json"
-# Only if you do not already have the paired secret:
-( set -C; openssl rand -hex 32 > "$cfg/bearer" )
 install -m 0644 "$pkg/examples/pi-a2a-async.service" "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 ```
 
-Provision the **same text** to Hermes through your secret manager. If Hermes
-already has the secret, provision it here instead of generating one. The
-`bearer` file must be owned by the service account, mode 0600, with one
-16–512 character printable ASCII value (no spaces; final newline optional).
-Use a random 32-byte or stronger key. Never put it in a prompt, URL, service
-arguments or environment. Check the example unit's Node path, Pi PATH,
-working directory and package path before use.
+Check the example unit's Node path, Pi PATH, working directory and package
+path before use. Never put a secret in chat, a URL, service arguments or
+environment variables.
 
 ## Configure
 
 Reload your Pi Web session and run **`/a2a-async`** in a regular, non-chat-only
 session (Pi Web 0.26.1 tested). The side panel shows the local endpoint,
-key file permissions and unit state. Save the port while stopped. Set workers
+shared secret status and unit state. Save the port while stopped. Set workers
 (1–32, default 1) and timeout (1–86400 seconds, default 600). Save never starts
 or restarts anything. Confirm Enable, Disable or Restart separately. Stop
 only after work has drained. **Test listener** checks for a local 401 without
@@ -72,8 +66,26 @@ sending credentials; it is not an authenticated or end-to-end check.
 - `config.json` is just `{"port":8181}`. Listen and advertise on IPv4 loopback.
 - Optional `runtime.json` beside it stores panel limits, e.g.
   `{"workers":1,"timeout":600}`.
-- The secret is never displayed or edited by the panel. The key file indicator
-  checks metadata only. The receiver validates the value at startup.
+### Shared secret
+
+1. Drain work and disable the receiver. Open Pi Web over HTTPS or localhost.
+2. Under **Shared secret**, select **Set secret** or **Change**. Enter the
+   caller's secret. Or select **Generate** for a random 32-byte value, then
+   **Show** and copy it into the caller's secret manager. The panel never
+   displays the stored value.
+3. Select **Save secret**. This changes only the receiver. Make sure the caller
+   uses the same text before enabling. After rotation, pending replies will
+   use the new secret when the service starts.
+
+The card encrypts new input before sending it to the extension. Only use a
+trusted Pi Web session and trusted extensions. The service reads the local
+file `bearer.local` next to `config.json` (atomic replacement, mode 0600).
+Without that file it uses `bearer`, which can be supplied by the host or
+provisioned manually. Both formats require an owner-only regular file, one
+printable ASCII value of 16–512 characters without spaces, optional final
+newline. Only one value is accepted. A damaged override blocks startup.
+Removing it or downgrading to an older version can reactivate the host
+secret; check both peers before restarting.
 
 Terminal alternatives (use the same variables as above):
 

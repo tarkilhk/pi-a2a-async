@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createECDH, createCipheriv } from 'node:crypto';
+import { once } from 'node:events';
+import { secretChannel } from '../src/secret-channel.mjs';
+import { cardPath, receiver } from '../src/protocol.mjs';
 import { configure, workerOptions } from '../src/index.mjs';
 import { control } from '../src/control.mjs';
 import extension from '../a2a-async.mjs';
@@ -13,7 +16,7 @@ function setup(t, managed = false) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const service = managed ? 'example-agent' : 'pi-a2a-async';
   const dir = join(home,'.config',service);
-  mkdirSync(dir, { recursive:true });
+  mkdirSync(dir, { recursive:true, mode:0o700 });
   mkdirSync(join(home,'.pi/agent'), {recursive:true});
   if (managed) writeFileSync(join(home,'.pi/agent/settings.json'), JSON.stringify({a2aAsync:{service}}));
   const secret = randomBytes(32).toString('base64url');
@@ -76,4 +79,103 @@ test('unmanaged port can be saved; no remote control through RPC',async t=>{
   let cmd;
   extension({ registerCommand(name,c){ assert.equal(name,'a2a-async'); cmd=c; } });
   await cmd.handler('enable',{mode:'rpc',hasUI:true,ui:{custom:assert.fail}});
+});
+
+function encrypt(value, recipient) {
+  const pair = createECDH('prime256v1');
+  const pub = pair.generateKeys();
+  const iv = randomBytes(12);
+  const key = pair.computeSecret(Buffer.from(recipient, 'base64'));
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  return Buffer.concat([pub, iv, cipher.update(value), cipher.final(), cipher.getAuthTag()]).toString('base64');
+}
+const stopped = async action => {
+  assert.equal(action, 'show');
+  return 'LoadState=loaded\nActiveState=inactive';
+};
+
+test('local secret takes precedence; original remains intact and only the new value authenticates', async t => {
+  const { home, dir, path, secret } = setup(t, true);
+  const next = randomBytes(256).toString('hex');
+  const { recipient, open } = await secretChannel();
+  const envelope = encrypt(next, recipient);
+  const message = { action: 'saveSecret', confirm: true, envelope };
+  const before = await control({ action:'refresh' }, home, stopped);
+  assert.equal(before.secretState, 'host');
+  const view = await control(message, home, stopped, open);
+  assert.equal(view.secretState, 'local');
+  assert.equal(view.hasSecret, true);
+  assert.equal(statSync(join(dir, 'bearer.local')).mode & 0o777, 0o600);
+  assert.ok(readFileSync(join(dir, 'bearer'), 'utf8') === secret);
+  assert.equal(readFileSync(path, 'utf8'), '{"port":8181}');
+  assert.ok(!existsSync(join(dir, 'enabled')));
+  assert.ok(!existsSync(join(dir, 'runtime.json')));
+  const refreshed = await control({ action: 'refresh' }, home, stopped);
+  assert.equal(refreshed.secretState, 'local');
+  for (const s of [secret, next]) assert.ok(!JSON.stringify([before, view, refreshed, message]).includes(s));
+  await assert.rejects(control(message, home, stopped, open));
+  await assert.rejects(control(message, home, stopped, (await secretChannel()).open));
+  writeFileSync(join(dir,'bearer'), randomBytes(32).toString('hex'));
+  const cfg = configure(path);
+  assert.ok(cfg.secret === next);
+  const server = receiver(cfg, assert.fail);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  for (const [value, status] of [[secret, 401], [next, 200]]) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + cardPath,
+      { headers: { Authorization: 'Bearer ' + value } });
+    assert.equal(res.status, status);
+    await res.body.cancel();
+  }
+});
+
+test('failed rotation preserves the active secret; corrupt overrides never fall back', async t => {
+  const { home, dir, path } = setup(t, true);
+  const file = join(dir, 'bearer.local');
+  const initial = randomBytes(24).toString('hex');
+  writeFileSync(file, initial, {mode:0o600});
+  const attempt = async (value, run = stopped, confirm = true) => {
+    const { recipient, open } = await secretChannel();
+    const envelope = encrypt(value, recipient);
+    return control({action:'saveSecret', confirm, envelope}, home, run, open);
+  };
+  for (const invalid of ['short', 'long enough with spaces', 'a'.repeat(513), 'b'.repeat(16)+'\n', 'ä'.repeat(20)])
+    await assert.rejects(attempt(invalid));
+  const next = randomBytes(24).toString('hex');
+  await assert.rejects(attempt(next, stopped, false));
+  for (const state of ['active','activating','deactivating','failed','unknown'])
+    await assert.rejects(attempt(next, async () => 'LoadState=loaded\nActiveState=' + state));
+  await assert.rejects(attempt(next, async () => 'LoadState=not-found'));
+  writeFileSync(join(dir,'enabled'), '');
+  await assert.rejects(attempt(next));
+  rmSync(join(dir,'enabled'));
+  chmodSync(dir,0o777);
+  await assert.rejects(attempt(next));
+  chmodSync(dir,0o700);
+  assert.ok(configure(path).secret === initial);
+  await attempt(next);
+  assert.ok(configure(path).secret === next);
+  chmodSync(file,0o644);
+  assert.throws(() => configure(path));
+  assert.equal((await control({action:'refresh'},home,stopped)).secretState,'invalid');
+  rmSync(file);
+  symlinkSync(join(dir,'bearer'), file);
+  assert.throws(() => configure(path));
+});
+
+test('standalone setup works without a host file; tampered input and plaintext are rejected', async t => {
+  const { home, dir, path, secret } = setup(t);
+  rmSync(join(dir, 'bearer'));
+  const { recipient, open } = await secretChannel();
+  const bytes = Buffer.from(encrypt(secret, recipient), 'base64');
+  bytes[bytes.length-1] ^= 1;
+  const save = { action: 'saveSecret', confirm:true };
+  await assert.rejects(control({...save, envelope:bytes.toString('base64')}, home, stopped, open));
+  await assert.rejects(control({...save, secret}, home, stopped, (await secretChannel()).open));
+  assert.equal((await control({action:'refresh'},home,stopped)).hasSecret,false);
+  const channel = await secretChannel();
+  const envelope = encrypt(secret, channel.recipient);
+  await control({...save, envelope}, home, stopped, channel.open);
+  assert.ok(configure(path).secret === secret);
 });

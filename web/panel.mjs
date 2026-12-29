@@ -14,12 +14,19 @@ export default function panel(card) {
       label{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-block-end:12px}
       input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px 12px;background:transparent}
       input{inline-size:7.4rem;max-inline-size:100%;font-variant-numeric:tabular-nums}
-      button{cursor:pointer;min-block-size:40px}
-      button:enabled:hover{background:color-mix(in oklch,currentColor 10%,transparent)}
+      button{cursor:pointer;min-block-size:44px}
+      #secret{inline-size:100%;font-size:16px;min-block-size:44px}
+      #edit-secret{margin-block-start:12px}
+      #edit-secret label{margin-block-end:6px}
+      #edit-secret .row{margin-block-start:10px}
+      #secret-note:empty,#hint:empty{display:none}
+      @media(hover:hover) and (pointer:fine){
+        button:enabled:hover{background:color-mix(in oklch,currentColor 10%,transparent)}
+        button.primary:enabled:hover{background:oklch(88% .1 161)}
+      }
       button:active{transform:translateY(1px)}
       button:disabled{opacity:.55;cursor:default}
       button.primary{background:oklch(83% .1 161);color:oklch(22% .03 161);font-weight:600}
-      button.primary:enabled:hover{background:oklch(88% .1 161)}
       :focus-visible{outline:2px solid var(--tone);outline-offset:3px}
       small{font-size:13px} code{overflow-wrap:anywhere}
       #status:before{display:inline-block;content:'';inline-size:.55rem;block-size:.55rem;border-radius:50%;
@@ -34,13 +41,34 @@ export default function panel(card) {
       <p id="status" role="status">Checking service…</p>
       <div id="body" hidden>
         <code id="endpoint"></code>
+        <section aria-labelledby="secret-title">
+          <div class="row">
+            <strong id="secret-title">Shared secret</strong>
+            <button id="change">Change</button>
+          </div>
+          <p id="source"></p>
+          <div id="edit-secret" hidden>
+            <label for="secret">New shared secret</label>
+            <input id="secret" type="password" autocomplete="new-password" autocapitalize="off"
+              spellcheck="false" aria-describedby="format">
+            <div class="row">
+              <button id="reveal">Show</button><button id="generate">Generate</button>
+            </div>
+            <p id="format"><small>Enter 16–512 letters, numbers or symbols (ASCII, no spaces). Saving changes only this receiver.</small></p>
+            <div class="row">
+              <button id="discard">Cancel</button>
+              <button id="save-secret" class="primary">Save secret</button>
+            </div>
+          </div>
+          <p id="secret-note" role="status"></p>
+        </section>
         <section>
           <form>
             <label>Port <input id="port" type="number" min="1" max="65535" required></label>
             <p id="managed" hidden><small>Port managed by the host.</small></p>
             <label>Workers <input id="workers" type="number" min="1" max="32" required></label>
             <label>Timeout (seconds) <input id="timeout" type="number" min="1" max="86400" required></label>
-            <div class="row"><span id="key"></span><button type="button" class="primary" id="save">Save</button></div>
+            <button type="button" class="primary" id="save">Save settings</button>
           </form>
           <p id="hint"></p>
         </section>
@@ -57,26 +85,122 @@ export default function panel(card) {
     </main>`;
   const $ = id => el.querySelector('#' + id);
   const inputs = ['port','workers','timeout'];
-  let pending, dirty = false, sent, current = card;
+  let pending, dirty = false, sent, current = card, sealing = false, closed = false;
+  const secret = $('secret');
+  const editor = $('edit-secret');
+  const secure = !!globalThis.crypto?.subtle;
+  let generated = false;
+  function clearSecret() {
+    generated = false;
+    secret.value = '';
+    secret.type = 'password';
+    $('reveal').textContent = 'Show';
+    editor.hidden = true;
+    $('secret-note').textContent = '';
+  }
+  $('change').onclick = () => {
+    clearSecret();
+    editor.hidden = false;
+    pending = null;
+    $('confirm').hidden = true;
+    disable(false);
+    secret.focus();
+  };
+  $('discard').onclick = () => {
+    clearSecret();
+    disable(false);
+    $('change').focus();
+  };
+  $('reveal').onclick = () => {
+    const reveal = secret.type === 'password';
+    secret.type = reveal ? 'text' : 'password';
+    $('reveal').textContent = reveal ? 'Hide' : 'Show';
+    if (reveal) generated = false;
+    disable(false);
+    secret.focus();
+    secret.select();
+  };
+  $('generate').onclick = () => {
+    generated = true;
+    secret.value = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+      n => n.toString(16).padStart(2, '0')).join('');
+    secret.type = 'password';
+    $('reveal').textContent = 'Show';
+    $('secret-note').textContent = 'Select Show and copy this value for the caller before saving. You cannot view it later.';
+    disable(false);
+  };
+  secret.oninput = () => {
+    generated = false;
+    $('secret-note').textContent = '';
+    disable(false);
+  };
+  editor.onkeydown = event => {
+    if (event.key === 'Escape') { event.stopPropagation(); $('discard').click(); }
+  };
+  // Only encrypted input crosses the card bridge. A fresh key pair per save
+  // and a per-panel recipient prevent replay across commands.
+  async function seal(value, recipient) {
+    const curve = { name: 'ECDH', namedCurve: 'P-256' };
+    const peer = await crypto.subtle.importKey('raw', Uint8Array.from(atob(recipient),
+      c => c.charCodeAt(0)), curve, false, []);
+    const pair = await crypto.subtle.generateKey(curve, false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, pair.privateKey,
+      { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const pub = await crypto.subtle.exportKey('raw', pair.publicKey);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(value));
+    return btoa(String.fromCharCode(...new Uint8Array(pub), ...iv, ...new Uint8Array(data)));
+  }
+  $('save-secret').onclick = async () => {
+    if (sent || sealing || !current.waiting || !current.props.canEditSecret) return;
+    if (!/^[!-~]{16,512}$/.test(secret.value)) {
+      $('secret-note').textContent = 'Use 16–512 printable ASCII characters without spaces.';
+      secret.focus();
+      return;
+    }
+    sealing = true;
+    secret.type = 'password';
+    $('reveal').textContent = 'Show';
+    $('secret-note').textContent = 'Saving shared secret…';
+    disable(true);
+    try {
+      const envelope = await seal(secret.value, current.props.recipient);
+      secret.value = '';
+      if (!closed && current.waiting) send('saveSecret', { envelope, confirm: true });
+    } catch {
+      $('secret-note').textContent = 'Could not protect the new value. Reopen this panel over HTTPS or localhost.';
+    } finally {
+      sealing = false;
+      if (!closed && !sent) disable(!current.waiting);
+    }
+  };
   function send(action, data = {}) {
     if (sent || !current.waiting) return;
     sent = action;
+    if (action !== 'saveSecret') $('secret-note').textContent = '';
     $('confirm').hidden = true;
     pending = null;
-    $('note').textContent = 'Working…';
+    $('note').textContent = action === 'saveSecret' ? '' : 'Working…';
     disable(true);
     current.send({ action, ...data });
   }
   function disable(busy) {
     const p = current.props ?? {};
     const active = p.state === 'active';
+    const editing = !editor.hidden;
+    $('change').hidden = editing;
+    $('change').disabled = busy || !p.canEditSecret || !p.recipient || !secure;
+    for (const id of ['secret','generate','reveal','discard','save-secret']) $(id).disabled = busy;
+    $('save-secret').disabled ||= !secret.value || generated;
+    $('reveal').disabled ||= !secret.value;
+    busy ||= editing;
     for (const id of inputs) $(id).disabled = busy;
     $('port').disabled ||= p.managed || active;
     $('save').disabled = busy || (!dirty && p.configured);
     $('refresh').disabled = busy;
     $('probe').disabled = busy || !active || dirty;
-    $('restart').disabled = busy || dirty || !p.protectedFile;
-    $('toggle').disabled = busy || !p.installed || (!active && !p.optedIn && (dirty || !p.configured || !p.protectedFile));
+    $('restart').disabled = busy || dirty || !p.hasSecret;
+    $('toggle').disabled = busy || !p.installed || (!active && !p.optedIn && (dirty || !p.configured || !p.hasSecret));
     $('apply').disabled = busy;
   }
   function confirm(action) {
@@ -118,13 +242,19 @@ export default function panel(card) {
   function update(next) {
     current = next;
     const p = next.props ?? {};
-    const busy = !next.waiting || p.busy;
+    const busy = !next.waiting || p.busy || sealing;
+    const savingSecret = sent === 'saveSecret';
+    if (!next.waiting) clearSecret();
     if (!busy) {
       if (sent === 'save' && !p.error) dirty = false;
+      if (savingSecret) {
+        clearSecret();
+        $('secret-note').textContent = p.notice ?? '';
+      }
       sent = null;
     }
     disable(busy);
-    $('note').textContent = busy ? (next.waiting ? 'Working…' : 'Panel closed.') : p.notice ?? '';
+    $('note').textContent = !next.waiting ? 'Panel closed.' : savingSecret ? '' : busy ? 'Working…' : p.notice ?? '';
     $('body').hidden = !p.state;
     if (!p.state) { $('status').textContent = p.error ? 'Settings unavailable' : 'Checking service…'; return; }
     const active = p.state === 'active';
@@ -133,12 +263,18 @@ export default function panel(card) {
     $('endpoint').textContent = 'http://127.0.0.1:' + p.port + '/a2a';
     if (!dirty) for (const id of inputs) $(id).value = p[id];
     $('managed').hidden = !p.managed;
-    $('key').textContent = p.protectedFile ? 'Protected key file' : 'Check key file';
-    $('hint').textContent = !p.protectedFile ? 'Provision an owner-only bearer file outside chat.'
-      : !p.installed ? 'Check the systemd user unit.' : active && !p.managed ? 'Stop the service to change its port.' : '';
+    $('change').textContent = p.hasSecret ? 'Change' : 'Set secret';
+    const source = { local: 'Saved locally.', host: 'Using the host’s secret.',
+      invalid: 'The saved secret is invalid.', missing: 'No secret set.' };
+    $('source').textContent = source[p.secretState] + ' ' + (!secure
+      ? 'Open Pi Web over HTTPS or localhost to edit.'
+      : !p.canEditSecret ? (active || p.optedIn ? 'Disable the receiver to make changes.' : 'Check the service status to edit.')
+      : 'Use the same secret as the caller.');
+    if (savingSecret && !busy) $('change').focus();
+    $('hint').textContent = !p.installed ? 'Check the systemd user unit.' : active && !p.managed ? 'Stop the service to change its port.' : '';
     $('toggle').textContent = active || p.optedIn ? 'Disable' : 'Enable';
     $('restart').hidden = !active;
   }
   update(card);
-  return { update, dispose() { el.replaceChildren(); } };
+  return { update, dispose() { closed = true; clearSecret(); el.replaceChildren(); } };
 }

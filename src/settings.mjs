@@ -1,4 +1,4 @@
-import { readFileSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, lstatSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 
 export function portOf(value) {
@@ -21,12 +21,22 @@ export function readSettings(path) {
   return { port, ...limits(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}) };
 }
 
+export function validSecret(value) {
+  return typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
+}
+
+// Only absence permits fallback. A damaged override must not reactivate the old secret.
+export function secretSource(path) {
+  const local = join(dirname(path), 'bearer.local');
+  return lstatSync(local, { throwIfNoEntry: false }) ? 'bearer.local' : 'bearer';
+}
+
 export function readSecret(path) {
-  const file = join(dirname(path), 'bearer');
-  const stat = statSync(file);
+  const file = join(dirname(path), secretSource(path));
+  const stat = lstatSync(file);
   if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 1024)
     throw new Error('Expected an owner-only bearer file');
   const secret = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
-  if (!/^[!-~]{16,512}$/.test(secret)) throw new Error('Invalid bearer file');
+  if (!validSecret(secret)) throw new Error('Invalid bearer file');
   return secret;
 }
