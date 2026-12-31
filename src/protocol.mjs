@@ -2,8 +2,16 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, request as http } from 'node:http';
 import { request as https } from 'node:https';
 
+const sensitiveKey = '(?:authorization|password|passwd|token|secret|api[ _-]?key)';
+const sensitiveKV = new RegExp(
+  `["'](?:[\\w .-]*[ _.-])?${sensitiveKey}["']\\s*[:=][ \\t]*\\S`
+  + `|(?:\\b|_)${sensitiveKey}["']?\\s*=[ \\t]*\\S`
+  + `|(?:(?:^|[\\r\\n])[ \\t]*(?:(?:[-*>]|\\d+[.)])[ \\t]+)*|[{,;(["'\`][ \\t]*)(?:[\\w.-]*[_.-])?${sensitiveKey}[ \\t]*:[ \\t]*\\S`,
+  'i',
+);
+
 function sensitive(text) {
-  if (/(?:\b|_)(?:authorization|password|passwd|token|secret|api[_-]?key)["']?\s*[:=][ \t]*\S/i.test(text)
+  if (sensitiveKV.test(text)
       || /https?:\/\/[^/\s]+:[^/\s]+@|-----BEGIN |\b(?:gh[pousr]_|sk-)[\w-]{16,}/i.test(text)) return true;
   // Bare auth schemes also occur in prose. Look for a token or encoded user:password.
   for (const [, scheme, value] of text.matchAll(/\b(Bearer|Basic)\s+([a-z0-9._~+/-]+=*)/gi)) {
@@ -141,18 +149,31 @@ export function notification(context, value, secrets) {
     } } });
   }
   const question = value?.outcome === 'needs_input';
-  const clean = str => nonblank(str)
-    && !sensitive(str) && !secrets.some(secret => secret && str.includes(secret));
-  const fits = report => Buffer.byteLength(JSON.stringify({ context_id: context, ...report })) <= 8192;
+  const inspect = str => {
+    if (!nonblank(str)) return 'blank';
+    if (secrets.some(secret => secret && str.includes(secret))) return 'secret_leak';
+    if (sensitive(str)) return 'sensitive_content';
+    return null;
+  };
+  const clean = str => inspect(str) === null;
+  const reportBytes = report => Buffer.byteLength(JSON.stringify({ context_id: context, ...report }));
+  const fits = report => reportBytes(report) <= 8192;
   if (question && (!clean(value.question) || !fits(value)))
     value = { ...value, question: 'What instructions should Pi use in a new request?' };
+  let reason = 'invalid_shape';
   if (only(value, 'outcome', 'summary', 'evidence', ...(question ? ['question'] : []))
       && typeof value.outcome === 'string' && Object.hasOwn(states, value.outcome)
-      && clean(value.summary)
-      && Array.isArray(value.evidence) && value.evidence.every(clean)) {
-    const body = encode(value);
-    if (fits(value) && Buffer.byteLength(body) <= 16384) return body;
+      && Array.isArray(value.evidence)) {
+    reason = inspect(value.summary) ?? value.evidence.map(inspect).find(Boolean) ?? null;
+    if (!reason) {
+      const body = encode(value);
+      const compactSize = reportBytes(value);
+      const bodySize = Buffer.byteLength(body);
+      if (compactSize <= 8192 && bodySize <= 16384) return body;
+      reason = `oversized (report=${compactSize} body=${bodySize})`;
+    }
   }
+  console.warn('A2A reply rejected:', uuid(context) ? context : 'invalid-context', reason);
   return encode(failure('Pi returned an unsafe, invalid or oversized answer.'));
 }
 
