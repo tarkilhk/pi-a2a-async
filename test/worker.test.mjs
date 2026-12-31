@@ -120,3 +120,38 @@ test('fails closed and logs sanitized reason when queued follow-up never runs be
   assert.ok(warnings.some(line => line.includes(root) && line.includes('delivered=false')));
   assert.ok(!warnings.join('\n').includes('sentinel-xyz'));
 });
+
+test('logs hyphenated stopReason without degrading to Error', async t => {
+  const { directory, piBin } = makeFixture(t, `
+    import { createInterface } from 'node:readline';
+    const arg = name => process.argv[process.argv.indexOf(name) + 1];
+    const emit = obj => console.log(JSON.stringify(obj));
+    const input = createInterface({ input: process.stdin });
+    input.on('line', line => {
+      const cmd = JSON.parse(line);
+      if (cmd.type === 'get_state') {
+        emit({ type: 'response', id: cmd.id, success: true, data: {
+          sessionId: arg('--session-id'), sessionFile: 'fixture.jsonl', messageCount: 0, isStreaming: false,
+        } });
+        return;
+      }
+      if (cmd.type === 'prompt') {
+        emit({ type: 'response', id: cmd.id, success: true, data: { disposition: 'started' } });
+        emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'max-tokens',
+          content: [{ type: 'text', text: 'Truncated' }] } });
+        emit({ type: 'agent_settled', aborted: false });
+      }
+    });
+  `);
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  t.after(() => { console.warn = origWarn; });
+  const root = randomUUID();
+  const answer = await runTask(
+    { root, parent: null, task: 'Summarize' },
+    { directory, cwd: directory, piBin, budgetMs: 5000, launch: opts => new PiRpcSession(opts) },
+  );
+  assert.equal(answer.outcome, 'failed');
+  assert.ok(warnings.some(line => line.includes(root) && line.includes('stop=max-tokens')));
+});

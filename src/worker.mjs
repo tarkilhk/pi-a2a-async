@@ -9,7 +9,7 @@ export function workerOptions({ cwd = process.cwd(), piBin = 'pi', env = process
 function diagnostic(err) {
   const msg = typeof err?.message === 'string' ? err.message : '';
   if (/^(?:timeout|No session|Session mismatch|Cancelled|Prompt consumed|Extension failure|RPC exited|interactive)$/.test(msg)
-      || /^No final answer \(delivered=(?:true|false) aborted=(?:true|false) stop=[a-z_]+\)$/i.test(msg)
+      || /^No final answer \(delivered=(?:true|false) aborted=(?:true|false) stop=[a-z_-]{1,32}\)$/i.test(msg)
       || /^Pi RPC (?:command (?:failed|timed out): [a-z_]+|exited \([\w-]+\)|is not running|start cancelled)$/.test(msg)) {
     return msg;
   }

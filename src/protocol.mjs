@@ -2,11 +2,11 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, request as http } from 'node:http';
 import { request as https } from 'node:https';
 
-const sensitiveKey = '(?:authorization|password|passwd|token|secret|api[_-]?key)';
+const sensitiveKey = '(?:authorization|password|passwd|token|secret|api[ _-]?key)';
 const sensitiveKV = new RegExp(
-  `["'](?:[\\w.-]*[_.-])?${sensitiveKey}["']\\s*[:=][ \\t]*\\S`
+  `["'](?:[\\w .-]*[ _.-])?${sensitiveKey}["']\\s*[:=][ \\t]*\\S`
   + `|(?:\\b|_)${sensitiveKey}["']?\\s*=[ \\t]*\\S`
-  + `|(?:(?:^|[\\r\\n])[ \\t]*(?:-[ \\t]+)?|[{,;(["'\`][ \\t]*)(?:[\\w.-]*[_.-])?${sensitiveKey}[ \\t]*:[ \\t]*\\S`,
+  + `|(?:(?:^|[\\r\\n])[ \\t]*(?:(?:[-*>]|\\d+[.)])[ \\t]+)*|[{,;(["'\`][ \\t]*)(?:[\\w.-]*[_.-])?${sensitiveKey}[ \\t]*:[ \\t]*\\S`,
   'i',
 );
 

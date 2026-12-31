@@ -123,24 +123,30 @@ export class PiRpcSession extends EventEmitter {
       const line = this.stdoutBuffer.slice(0, newline).replace(/\r$/, '');
       this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
       if (!line.trim()) continue;
+      let message;
       try {
-        const message = JSON.parse(line);
-        if (message.type === 'response' && typeof message.id === 'string') {
-          const pending = this.pending.get(message.id);
-          if (pending) {
-            this.pending.delete(message.id);
-            clearTimeout(pending.timer);
-            this.emit('response', {
-              id: message.id, type: pending.type, success: Boolean(message.success), data: message.data,
-            });
-            if (message.success) pending.resolve(message.data);
-            else pending.reject(new Error(`Pi RPC command failed: ${pending.type}`));
-          }
-        } else {
-          this.emit('event', message);
-        }
-      } catch (error) {
+        message = JSON.parse(line);
+      } catch {
         this.emit('warning', new Error('Invalid Pi RPC JSON'));
+        continue;
+      }
+      if (!message || typeof message !== 'object') {
+        this.emit('warning', new Error('Invalid Pi RPC JSON'));
+        continue;
+      }
+      if (message.type === 'response' && typeof message.id === 'string') {
+        const pending = this.pending.get(message.id);
+        if (pending) {
+          this.pending.delete(message.id);
+          clearTimeout(pending.timer);
+          if (message.success) pending.resolve(message.data);
+          else pending.reject(new Error(`Pi RPC command failed: ${pending.type}`));
+          this.emit('response', {
+            id: message.id, type: pending.type, success: Boolean(message.success), data: message.data,
+          });
+        }
+      } else {
+        this.emit('event', message);
       }
     }
   }
