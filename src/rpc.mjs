@@ -112,8 +112,8 @@ export class PiRpcSession extends EventEmitter {
     return response;
   }
 
-  prompt(message) {
-    return this.command('prompt', { message });
+  prompt(message, streamingBehavior) {
+    return this.command('prompt', streamingBehavior ? { message, streamingBehavior } : { message });
   }
 
   #onStdout(chunk) {
@@ -130,6 +130,9 @@ export class PiRpcSession extends EventEmitter {
           if (pending) {
             this.pending.delete(message.id);
             clearTimeout(pending.timer);
+            this.emit('response', {
+              id: message.id, type: pending.type, success: Boolean(message.success), data: message.data,
+            });
             if (message.success) pending.resolve(message.data);
             else pending.reject(new Error(`Pi RPC command failed: ${pending.type}`));
           }

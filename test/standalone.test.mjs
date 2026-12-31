@@ -53,6 +53,9 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
     }
     models.push(body);
     if (models.length === 4) return res.writeHead(400).end('{}');
+    const serialized = JSON.stringify(body.messages);
+    if (serialized.includes('Pending background notice') && !serialized.includes('After pending notice'))
+      await delay(100);
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({
       object: 'chat.completion.chunk', id: 'fixture', model: 'editor', created: 1,
@@ -63,7 +66,12 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
         function: { name: 'read', arguments: JSON.stringify({ path: models.length === 1 ? document : 'ask-confirm' }) } }] });
       send({}, 'tool_calls');
     } else {
-      send({ role: 'assistant', content: models.length === 2 ? 'Birds.\nMore details: café' : jsonReply });
+      const content = models.length === 2 ? 'Birds.\nMore details: café'
+        : models.length === 3 ? jsonReply
+        : JSON.stringify(body.messages).includes('After pending notice')
+          ? '**Next action — awaiting authorization:** approve PR.'
+          : 'Background or seeded reply';
+      send({ role: 'assistant', content });
       send({}, 'stop');
     }
     res.end('data: [DONE]\n\n');
@@ -174,4 +182,25 @@ test('normal Pi: workspace, tools, follow-up, duplicate, failure and no automati
   assert.equal(missing.status.state, 'TASK_STATE_FAILED');
   assert.match(missing.status.message.parts[0].data.summary, /new request without follow_up_to/);
   assert.equal(models.length, 5);
+
+  // Simulate an extension (like pi-subagents) replaying a pending notice with triggerTurn: true on session resume.
+  writeFileSync(join(agent, 'extensions/replay.ts'), `
+    export default pi => {
+      let replayed = false;
+      pi.on('session_start', (_event, ctx) => {
+        if (replayed || !ctx.sessionManager.getEntries().some(e => e.type === 'message')) return;
+        replayed = true;
+        setTimeout(() => {
+          pi.sendMessage({ customType: 'pending-replay', content: 'Pending background notice', display: true }, { triggerTurn: true });
+        }, 0);
+      });
+    };
+  `);
+  const seeded = await ask('Seed replay session');
+  assert.equal(seeded.status.state, 'TASK_STATE_COMPLETED', seeded.status.message.parts[0].data.summary);
+  const resumed = await ask('After pending notice', seeded.id);
+  assert.equal(resumed.status.state, 'TASK_STATE_COMPLETED', resumed.status.message.parts[0].data.summary);
+  assert.equal(resumed.status.message.parts[0].data.summary, '**Next action — awaiting authorization:** approve PR.');
+  assert.ok(models.some(m => JSON.stringify(m.messages).includes('Pending background notice')));
+  assert.match(JSON.stringify(models.at(-1).messages), /After pending notice/);
 });

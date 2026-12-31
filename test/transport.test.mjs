@@ -189,17 +189,36 @@ test('no redirects or bearer; classify only exact receipts, bounded failures and
   assert.equal((await deliver({secret}, unsafe)).diagnosis, 'invalid delivery');
 });
 
-test('report validation, normal multiline answers, limits, no transport data',()=>{
+test('report validation, normal multiline answers, limits, no transport data',t=>{
   const encode=r=>notification(randomUUID(),r,[secret,good]);
   assert.match(encode({...report,summary:'line one\nline two'}),/TASK_STATE_COMPLETED/);
   assert.match(encode({...report,summary:'Basic checks passed. Check the Bearer header. Reauthorization: done. Authorization:'}),/TASK_STATE_COMPLETED/);
+  for (const prose of [
+    '**Next action — operator, awaiting authorization:** approve a separate implementation/review.',
+    'Awaiting authorization: approve PR #42.',
+    '**Root cause — expired OAuth token:** refresh returned 400.',
+    'Missing secret: template did not render.',
+  ]) assert.match(encode({...report,summary:prose}),/TASK_STATE_COMPLETED/,prose);
   const blocked=encode({...report,outcome:'needs_input',question:secret});
   assert.match(blocked,/TASK_STATE_INPUT_REQUIRED/);
   assert.ok(!blocked.includes(secret));
+  const warnings=[];
+  const origWarn=console.warn;
+  console.warn=(...args)=>warnings.push(args.join(' '));
+  t.after(()=>{ console.warn=origWarn; });
   for (const patch of [{summary:secret},{summary:good},{extra:true},{evidence:[secret]},
-    {summary:'界'.repeat(3000)},{summary:'Bearer private-value'},{summary:'{"password":"example"}'}]) {
+    {summary:'界'.repeat(3000)},{summary:'Bearer private-value'},{summary:'{"password":"example"}'},
+    {summary:'Authorization: abc'},{summary:'Proxy-Authorization: secret123'},{summary:'X-API-Key: abc'},
+    {summary:'  token: eyJ123'},{summary:'- secret: xyz'},{summary:'curl -H "Authorization: abc"'},
+    {summary:'{ token: abc }'},{summary:'access_token=xyz'}]) {
     const body=encode({...report,...patch});
     assert.ok(!body.includes(secret)); assert.match(body,/TASK_STATE_FAILED/);
+  }
+  assert.ok(warnings.some(line=>line.includes('secret_leak')));
+  assert.ok(warnings.some(line=>line.includes('oversized')));
+  assert.ok(warnings.some(line=>line.includes('sensitive_content')));
+  for (const leaked of [secret,good,'private-value','secret123','eyJ123']) {
+    assert.ok(!warnings.join('\n').includes(leaked),`warning leaked ${leaked}`);
   }
 });
 
